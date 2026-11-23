@@ -19,6 +19,8 @@ def parse_log_file(file_path):
         'autogluon_accuracy': None,
         'epochs_run': None,
         'total_execution_time_s': None,
+        'normal_val_accuracy': None,
+        'qat_val_accuracy': None,
     }
     for model_name in ('normal', 'qat'):
         for metric in ('precision', 'recall', 'fpr', 'f1'):
@@ -40,9 +42,21 @@ def parse_log_file(file_path):
         result['normal_test_accuracy'] = float(normal_match.group(1))
         result['normal_size_kb'] = float(normal_match.group(2))
 
+    # Best validation accuracy of each training (train_pytorch_model() prints it as a fraction when it restores the best epoch); stored in %.
+    # The FP32 one is that of the normal model; the QAT one is that of the fake-quantized model during the QAT training (observers still updating),
+    # not of the converted INT8 model. Absent in the logs of runs that predate the line.
+    validation_pattern = r'Restored best checkpoint \(val_accuracy=([0-9.]+)\)'
+    normal_section = content.split('Training QAT PyTorch Model:')[0]
+    normal_validation = re.findall(validation_pattern, normal_section)
+    if normal_validation:
+        result['normal_val_accuracy'] = float(normal_validation[-1]) * 100
+
     if 'Training QAT PyTorch Model:' in content:
         qat_section = content.split('Training QAT PyTorch Model:')[1]
         result['epochs_run'] = len(re.findall(r'Epoch \[\d+/\d+\]', qat_section))
+        qat_validation = re.findall(validation_pattern, qat_section)
+        if qat_validation:
+            result['qat_val_accuracy'] = float(qat_validation[-1]) * 100
 
         qat_accuracy = re.findall(r'Accuracy of the QAT model on the test dataset: ([0-9.]+)%', qat_section)
         if qat_accuracy:

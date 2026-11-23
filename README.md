@@ -84,6 +84,14 @@ seed *S* is stored as `*_exp<100000 + N*100 + S>.pth` / `execution_log_exp<...>.
 `examples/CICIDS2017/docs/EXPERIMENTS_LOG.md` lists the commands, and `cluster/submit_experiments.sh` submits the whole
 sequence for one dataset on a SLURM cluster.
 
+**QAT protocols.** The main protocol of the paper trains the FP32 network first (its BatchNorm layers kept and folded into the next `Linear` when the AutoML
+network has them), starts the QAT from those folded weights and trains it with the weight fake-quantizer that rounds on the grid `convert()` uses:
+`run_multiseed.py --keep_batchnorm --consistent_weight_quantizer`, written to a folder whose name contains `consistent` (on a cluster,
+`cluster/submit_experiments.sh <DATASET> --keep-batchnorm --consistent-weight-quantizer --run-name consistent`). It covers the three datasets with
+Experiments 1-4 and 6-8. The original protocol (BatchNorm-free replica, QAT from random weights, PyTorch's default weight quantizer) is kept for
+`CICIDS2017_improved` and `TON_IoT`, and the main protocol with the default weight quantizer is the reference of the sensitivity analysis of the quantizer.
+The commands are in `examples/CICIDS2017/docs/EXPERIMENTS_LOG.md` and `cluster/README.md`.
+
 ## On-device evaluation
 
 `examples/IoT_test/m5stack_ids_eval/INT8_DEPLOYMENT.md` describes how a QAT checkpoint is exported to int8 weights

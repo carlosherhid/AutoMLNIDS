@@ -83,6 +83,9 @@ def measure_latency(model, X_sample, batch_size=1, n_repeats=200):
 
 
 def try_load_checkpoint(path, kind, architecture, input_feature_size):
+    """The model of a checkpoint written by autogluon_to_pytorch_qat.py, or None if the file does not exist. A 'qat' checkpoint is an INT8 model: it is
+    rebuilt with the qnnpack QAT configuration, the one those runs use (default --qconfig), so a checkpoint trained with `--qconfig x86` (Experiments
+    9 and 10, not used in the paper) does not load here (its state dict does not match)."""
     if not os.path.exists(path):
         return None
     base = AutoReplicatedNN(architecture, input_feature_size)
@@ -199,7 +202,7 @@ def main():
     cols = ['experiment_number', 'paper_experiment', 'autogluon_accuracy',
             'normal_test_accuracy', 'qat_test_accuracy', 'normal_size_kb', 'qat_size_kb']
     print(df[[c for c in cols if c in df.columns]].to_string(index=False))
-    print('\nStarred rows (paper_experiment set) are the ones reported in the paper (Table 1).')
+    print('\nRows with a value in `paper_experiment` are the experiments of Table 1 of the paper (the column holds their number).')
 
 
 if __name__ == '__main__':

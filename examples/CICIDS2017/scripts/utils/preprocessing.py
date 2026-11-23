@@ -3,6 +3,17 @@ import numpy as np
 from sklearn.preprocessing import QuantileTransformer, StandardScaler
 
 LOG_MINMAX_EPS = 1e-9
+NEAR_ZERO_THRESHOLD = 1e-6      # |x| below this is "near zero" for the rescaling of Experiment 4
+
+
+def rescale_near_zero(values, factor, threshold=NEAR_ZERO_THRESHOLD):
+    """The near-zero rescaling of Experiment 4, in one place: every value with |x| < threshold is multiplied by `factor`, the rest is kept.
+    `values` is a DataFrame (returned as a DataFrame, columns and index kept) or an array of any shape (returned as an array); dtype
+    float64 stays float64 and NaN stays NaN. The threshold is applied to the values as they are in the CSVs (Min-Max in [0, 1], see dataset_creator.py)."""
+    if hasattr(values, 'where'):
+        return values.where(values.abs() >= threshold, values * factor)
+    values = np.asarray(values)
+    return np.where(np.abs(values) < threshold, values * factor, values)
 
 
 def apply_preprocessing(train_data, test_data, val_data, method):

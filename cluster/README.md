@@ -81,6 +81,12 @@ mv $PROJECT_DIR/.venv $PROJECT_DIR/.venv_old        # if there is one; kept in c
 sbatch --export=ALL cluster/setup_env.sbatch        # CPU partition: builds .venv with $PYTHON311 and installs requirements.txt
 ```
 
+**Supply chain.** The first command downloads an installer and runs it without checking it. For an environment that has to be trusted or repeated, do not pipe
+it into the shell: download `install.sh` (or the `uv` binary) of a fixed `uv` release, compare it with the checksum published for that release, then run it,
+and record the `uv` version next to the environment (`uv --version` and the `pip freeze` of the build). The two workarounds in
+[`scripts/patches`](../examples/CICIDS2017/scripts/patches/README.md) also act outside this repository: one edits a file of the installed AutoGluon (no change
+with the pinned 1.6.2), the other changes a scikit-learn function in the process that imports it (only the AutoML search).
+
 `setup_env.sbatch` refuses to build the environment with any other Python version, and does not touch an existing venv whose interpreter is
 missing on the node it runs on.
 
@@ -149,6 +155,24 @@ bash code/cluster/submit_experiments.sh UNSW_NB15 --keep-batchnorm       # Exper
 
 `run_multiseed.py --keep_batchnorm` and `run_analyses.py --models_dir compressed_models_bnfold --out_dir analyses_bnfold --keep_batchnorm` are what
 that option calls. Check `Folded N BatchNorm layers ... accuracy X% before, X% after` in every log: both numbers must match.
+
+To repeat an experiment with the weight fake-quantizer that rounds on the grid `convert()` uses (`--consistent-weight-quantizer`, which changes the QAT
+numerics), give the runs their own folder; `--run-name` must contain `consistent`, and the script refuses to write anywhere else, so the runs of the
+original protocol cannot be overwritten. The FP32 training is identical, so the runs can be compared seed by seed with the existing ones:
+
+```bash
+bash code/cluster/submit_experiments.sh TON_IoT --keep-batchnorm --consistent-weight-quantizer --diagnose-conversion --run-name consistent --experiments "7"
+```
+
+`--diagnose-conversion` adds the layer-by-layer comparison of the INT8 and the fake-quantized model to every run (`conversion_diagnostic_exp<N>.csv` and its
+table in the log); it does not change any reported number.
+
+The main protocol of the paper is this one, for the three datasets and Experiments 1-4 and 6-8 (a network without BatchNorm, such as the TON_IoT one, is
+not changed by `--keep-batchnorm`):
+
+```bash
+bash code/cluster/submit_experiments.sh <DATASET> --keep-batchnorm --consistent-weight-quantizer --diagnose-conversion --run-name consistent --experiments "1 2 3 4 6 7 8"
+```
 
 Any other script of the pipeline (those that do not train on the GPU) uses
 `sbatch code/cluster/run_python.sbatch code/examples/CICIDS2017/scripts/<script>.py <args>`; add `--mem=...`,

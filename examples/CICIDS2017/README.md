@@ -35,6 +35,8 @@ The commands of the experiments of the paper are in [`docs/EXPERIMENTS_LOG.md`](
 | `build_tradeoff_table.py` | accuracy / F1 / size / latency / sparsity table |
 | `baselines_classical_ml.py` | Random Forest, Logistic Regression and XGBoost baselines |
 | `post_training_quantization.py` | static post-training quantization baseline |
+| `quantization_ablation.py` | evaluation only (written and unit-tested; not yet run on real results): for the FP32 checkpoint of each run (experiment, seed), the accuracy with only the input rounded to the uint8 grid of its QAT model, only the Linear weights rounded to the int8 grid, both, and the real post-training INT8 model, next to the accuracies of the run's log |
+| `build_validation_test_table.py` | validation and test accuracy side by side for every experiment (read from the per-seed CSV, or parsed from the execution logs of older runs), and the experiments ranked by each |
 | `build_preprocessing_table.py`, `input_resolution_diagnostic.py` | near-zero rescaling against other input preprocessings (table with seed-paired tests, Holm correction and confidence intervals; resolution that survives 8-bit input quantization) |
 | `scale_factor_sweep.py` | accuracy as a function of the rescaling factor |
 | `robustness_noise_eval.py` | accuracy under Gaussian input noise, FP32 vs. QAT |

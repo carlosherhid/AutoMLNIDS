@@ -39,6 +39,13 @@
 #                              replica does not train (a deep network with BatchNorm). Same experiment numbers 1-8: the runs go to
 #                              compressed_models_bnfold, the analyses to analyses_bnfold, the jobs are named <tag>-bnfold-exp<N>. The ranking, the
 #                              baselines and the sweep are still submitted: add --no-ranking --no-baselines when the dataset already has them
+#   --consistent-weight-quantizer   train the QAT models with the weight fake-quantizer that rounds on the grid convert() uses
+#                              (autogluon_to_pytorch_qat.py --consistent_weight_quantizer; it changes the QAT numerics). It needs --run-name, whose name must
+#                              contain "consistent", so that the runs cannot overwrite those of the original protocol (same experiment numbers, own folder).
+#                              For the sensitivity analysis of the quantizer, the same experiment and seeds as an existing run (the FP32 is identical):
+#                                bash code/cluster/submit_experiments.sh TON_IoT --keep-batchnorm --consistent-weight-quantizer --run-name consistent --experiments "7"
+#   --diagnose-conversion      also write the layer-by-layer comparison of the INT8 and the fake-quantized model of every run (conversion_diagnostic_exp<N>.csv
+#                              and its table in the log; no reported number changes)
 #   --sbatch-args "ARGS"       extra sbatch arguments for every job, e.g. "--partition=<gpu partition> --cpus-per-task=6 --mem=16G --time=2-00:00:00"
 #   --no-baselines | --no-analyses | --no-sweep | --no-ranking   leave that part out (--no-ranking: Experiment 5 uses an
 #                              existing $BASE/split_0/automl_search/feature_ranking_custom_sbe/important_features.txt)
@@ -69,6 +76,8 @@ RUN_NAME=""
 SBATCH_ARGS=""
 BASELINES=1; ANALYSES=1; SWEEP=1; RANKING=1
 KEEP_BN=0
+CONSISTENT=0
+DIAGNOSE=0
 DRY_RUN=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -86,10 +95,18 @@ while [[ $# -gt 0 ]]; do
     --no-sweep) SWEEP=0; shift;;
     --no-ranking) RANKING=0; shift;;
     --keep-batchnorm) KEEP_BN=1; shift;;
+    --consistent-weight-quantizer) CONSISTENT=1; shift;;
+    --diagnose-conversion) DIAGNOSE=1; shift;;
     --dry-run) DRY_RUN=1; shift;;
     *) echo "unknown option: $1" >&2; exit 1;;
   esac
 done
+if [[ $CONSISTENT -eq 1 ]]; then
+  case "$RUN_NAME" in
+    *consistent*) ;;
+    *) echo "--consistent-weight-quantizer changes the QAT numerics: give it --run-name with \"consistent\" in it (e.g. --run-name consistent), so that its runs go to their own folder" >&2; exit 1;;
+  esac
+fi
 
 BASE="$PROJECT_DIR/data/$DATASET/balanced_binary"
 # the BatchNorm-folded protocol writes to its own folders (a --run-name picks another folder name for the runs)
@@ -180,6 +197,8 @@ for n in $EXPERIMENTS; do
   deps="$AFTER"
   extra=()
   [[ $KEEP_BN -eq 1 ]] && extra+=(--keep_batchnorm)
+  [[ $CONSISTENT -eq 1 ]] && extra+=(--consistent_weight_quantizer)
+  [[ $DIAGNOSE -eq 1 ]] && extra+=(--diagnose_conversion)
   if [[ "$n" == 5 ]]; then
     extra+=(--important_features_file "$FEATURES")
     [[ -n "$SELECT_JOB" ]] && deps="$(join ${AFTER:+"$AFTER"} "$SELECT_JOB")"

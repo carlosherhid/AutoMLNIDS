@@ -75,8 +75,7 @@ def main():
     print(f'Input transformation: rescaling={"x" + format(args.scale_factor, "g") if args.scale_close_to_zero else "no"}, preprocess={args.preprocess}')
 
     train_data, test_data, val_data = load_data(
-        args.data_dir, modify_test=False,
-        scale_close_to_zero=args.scale_close_to_zero, scale_factor=args.scale_factor)
+        args.data_dir, scale_close_to_zero=args.scale_close_to_zero, scale_factor=args.scale_factor)
     # same order as autogluon_to_pytorch_qat.py: rescaling first, then the alternative representation (statistics from the training split)
     train_data, test_data, val_data = apply_preprocessing(train_data, test_data, val_data, args.preprocess)
     train_loader, test_loader, val_loader = create_dataloaders(train_data, test_data, val_data, args.batch_size)

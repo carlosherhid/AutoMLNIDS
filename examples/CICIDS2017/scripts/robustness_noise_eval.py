@@ -14,13 +14,13 @@ import argparse
 import os
 
 import matplotlib.pyplot as plt
-import numpy as np
 import pandas as pd
 import torch
 from autogluon.tabular import TabularPredictor
 from sklearn.preprocessing import LabelEncoder
 
 from autogluon_to_pytorch_qat import AutoReplicatedNN, QATWrapper, get_model_architecture, set_all_seeds
+from utils.preprocessing import rescale_near_zero
 from utils.quantization import DEFAULT_ENGINE, set_quantized_engine
 from utils.cpu_loading import allow_cpu_loading
 
@@ -33,6 +33,7 @@ def load_normal(path, architecture, input_feature_size):
 
 
 def load_qat(path, architecture, input_feature_size):
+    # qnnpack QAT configuration = the default of autogluon_to_pytorch_qat.py (a checkpoint of `--qconfig x86`, Experiments 9/10, does not load here)
     wrapper = QATWrapper(AutoReplicatedNN(architecture, input_feature_size))
     wrapper.qconfig = torch.quantization.get_default_qat_qconfig('qnnpack')
     torch.quantization.prepare_qat(wrapper, inplace=True)  # requires model.training == True
@@ -82,7 +83,7 @@ def main():
     X_values = test_data.drop(columns=['Label']).values
     if args.scale_close_to_zero:
         # Same rule as load_data() in autogluon_to_pytorch_qat.py, applied in memory.
-        X_values = np.where(np.abs(X_values) < 1e-6, X_values * args.scale_factor, X_values)
+        X_values = rescale_near_zero(X_values, args.scale_factor)
     X = torch.tensor(X_values, dtype=torch.float32)
     feature_std = X.std(dim=0, keepdim=True)
 

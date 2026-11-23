@@ -23,16 +23,15 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, os.path.dirname(__file__))
-from utils.preprocessing import apply_preprocessing  # noqa: E402
+from utils.preprocessing import NEAR_ZERO_THRESHOLD, apply_preprocessing, rescale_near_zero  # noqa: E402
 
-TAU, LAMBDA = 1e-6, 1e6  # near-zero threshold and factor of the proposed rescaling
+TAU, LAMBDA = NEAR_ZERO_THRESHOLD, 1e6  # near-zero threshold and factor of the proposed rescaling
 
 
-def rescale_near_zero(train):
+def rescale_features(train):
     features = [c for c in train.columns if c not in ('ID', 'Label')]
     out = train.copy()
-    values = out[features].values
-    out[features] = np.where(np.abs(values) < TAU, values * LAMBDA, values)
+    out[features] = rescale_near_zero(out[features].values, LAMBDA, TAU)
     return out
 
 
@@ -61,7 +60,7 @@ def main():
 
     variants = {
         'Min-Max only': train,
-        'Near-zero rescaling': rescale_near_zero(train),
+        'Near-zero rescaling': rescale_features(train),
         'Standardization': apply_preprocessing(train, train.iloc[:1], train.iloc[:1], 'standard')[0],
         'Log Min-Max': apply_preprocessing(train, train.iloc[:1], train.iloc[:1], 'logminmax')[0],
         'Quantile': apply_preprocessing(train, train.iloc[:1], train.iloc[:1], 'quantile')[0],

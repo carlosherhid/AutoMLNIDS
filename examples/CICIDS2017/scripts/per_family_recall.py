@@ -32,7 +32,7 @@ from autogluon_to_pytorch_qat import get_model_architecture  # noqa: E402
 from build_tradeoff_table import try_load_checkpoint  # noqa: E402
 from utils.cpu_loading import allow_cpu_loading  # noqa: E402
 from utils.experiments import EXPERIMENTS, SELECTS_FEATURES, experiment_number  # noqa: E402
-from utils.preprocessing import apply_preprocessing  # noqa: E402
+from utils.preprocessing import apply_preprocessing, rescale_near_zero  # noqa: E402
 from utils.quantization import DEFAULT_ENGINE, set_quantized_engine  # noqa: E402
 
 FEATURE_EXCLUDED = ('ID', 'Label')
@@ -53,7 +53,7 @@ def load_test_inputs(data_dir, recipe, scale_factor, features_file):
     test = pd.read_csv(os.path.join(data_dir, 'test.csv'))
     columns = [c for c in test.columns if c not in FEATURE_EXCLUDED]
     if recipe['rescale']:
-        test[columns] = test[columns].where(test[columns].abs() >= 1e-6, test[columns] * scale_factor)
+        test[columns] = rescale_near_zero(test[columns], scale_factor)
     method = recipe['preprocess']
     if method in ('standard', 'quantile'):
         train = pd.read_csv(os.path.join(data_dir, 'train.csv'))   # the statistics are those of the training split

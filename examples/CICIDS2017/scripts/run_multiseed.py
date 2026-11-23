@@ -12,6 +12,8 @@ Usage (one split per seed, seed i on split_i):
     python scripts/run_multiseed.py --experiment 5 --important_features_file <features_file> ...
     # A custom configuration instead of a numbered experiment:
     python scripts/run_multiseed.py --experiment_number_base 99 --extra_args "--normal --qat" ...
+    # A numbered experiment with the weight quantizer that rounds on the grid of convert() (its own output folder, name with "consistent"):
+    python scripts/run_multiseed.py --experiment 7 --keep_batchnorm --consistent_weight_quantizer --output_dir <data>/balanced_binary/compressed_models_consistent ...
 """
 import argparse
 import os
@@ -24,6 +26,27 @@ sys.path.insert(0, os.path.dirname(__file__))
 from utils.experiments import EXPERIMENTS, experiment_flags  # noqa: E402
 from utils.experiments import experiment_number as experiment_number_of  # noqa: E402
 from utils.log_parsing import parse_log_file  # noqa: E402
+
+
+def add_optional_flags(extra_args, output_dir, keep_batchnorm=False, consistent_weight_quantizer=False, diagnose_conversion=False):
+    """The flags of autogluon_to_pytorch_qat.py of every run: the ones that define the experiment plus the optional ones asked for here (never
+    added twice). Raises ValueError, before any run starts, for a combination that cannot work or that could overwrite the original protocol:
+    --consistent_weight_quantizer changes the QAT numerics, so its runs must go to a folder of their own (the name must contain 'consistent',
+    e.g. the compressed_models_consistent that submit_experiments.sh --run-name consistent writes)."""
+    tokens = extra_args.split()
+    wants = {'--keep_batchnorm': keep_batchnorm, '--consistent_weight_quantizer': consistent_weight_quantizer or '--consistent_weight_quantizer' in tokens,
+             '--diagnose_conversion': diagnose_conversion or '--diagnose_conversion' in tokens}
+    for flag in ('--consistent_weight_quantizer', '--diagnose_conversion'):
+        if wants[flag] and '--qat' not in tokens:
+            raise ValueError(f'{flag} acts on the QAT model: the experiment needs --qat')
+    if wants['--consistent_weight_quantizer'] and 'consistent' not in os.path.basename(os.path.normpath(output_dir)).lower():
+        raise ValueError(f'--consistent_weight_quantizer changes the QAT numerics: write its runs to a folder of their own whose name contains "consistent" '
+                         f'(e.g. compressed_models_consistent), not to {output_dir!r}, so that they cannot overwrite the runs of the original protocol')
+    for flag, wanted in wants.items():
+        if wanted and flag not in tokens:
+            extra_args += ' ' + flag
+            tokens.append(flag)
+    return extra_args
 
 
 def main():
@@ -51,6 +74,13 @@ def main():
                         help='run the experiment with the BatchNorm layers of the AutoML network kept during training and folded into the next Linear '
                              'before the quantization (autogluon_to_pytorch_qat.py --keep_batchnorm). For models whose BatchNorm-free replica does not '
                              'train; write the runs to their own --output_dir (cluster/submit_experiments.sh --keep-batchnorm does)')
+    parser.add_argument('--consistent_weight_quantizer', action='store_true',
+                        help='train the QAT models with the weight fake-quantizer that rounds on the grid convert() uses (autogluon_to_pytorch_qat.py '
+                             '--consistent_weight_quantizer). It changes the QAT numerics: --output_dir must be a folder of its own whose name contains '
+                             '"consistent" (cluster/submit_experiments.sh --consistent-weight-quantizer --run-name consistent does it)')
+    parser.add_argument('--diagnose_conversion', action='store_true',
+                        help='also write the layer-by-layer comparison of the INT8 and the fake-quantized model of every run (autogluon_to_pytorch_qat.py '
+                             '--diagnose_conversion); it does not change any reported number')
     args = parser.parse_args()
     if (args.data_dir is None) == (args.data_dir_template is None):
         parser.error('give exactly one of --data_dir and --data_dir_template')
@@ -64,8 +94,10 @@ def main():
         args.experiment_number_base = args.experiment
     elif args.experiment_number_base is None or args.extra_args is None:
         parser.error('give --experiment, or both --experiment_number_base and --extra_args')
-    if args.keep_batchnorm and '--keep_batchnorm' not in args.extra_args.split():
-        args.extra_args += ' --keep_batchnorm'
+    try:
+        args.extra_args = add_optional_flags(args.extra_args, args.output_dir, args.keep_batchnorm, args.consistent_weight_quantizer, args.diagnose_conversion)
+    except ValueError as error:
+        parser.error(str(error))
     print(f'Experiment {args.experiment_number_base}: {args.extra_args}')
 
     os.makedirs(args.output_dir, exist_ok=True)

@@ -294,6 +294,499 @@ class ExporterTests(unittest.TestCase):
         self.assertGreater(np.mean(torch_pred == emulated), 0.98)
 
 
+class ConversionDiagnosticTests(unittest.TestCase):
+    """utils.quantization.compare_fake_quantized_and_int8 (autogluon_to_pytorch_qat.py --diagnose_conversion) on small QAT networks."""
+
+    @staticmethod
+    def build(activation, qconfig_name='qnnpack', consistent=False):
+        import copy
+        import torch
+        import torch.nn as nn
+        from torch.quantization import DeQuantStub, QuantStub, convert, disable_observer, prepare_qat
+        from utils.quantization import consistent_weight_qconfig, set_quantized_engine
+        set_quantized_engine('onednn' if 'onednn' in torch.backends.quantized.supported_engines else 'qnnpack')
+
+        class Block(nn.Module):
+            def __init__(self, layers):
+                super().__init__()
+                self.main_block = nn.Sequential(*layers)
+
+            def forward(self, x):
+                return self.main_block(x)
+
+        class Wrapper(nn.Module):
+            def __init__(self, model):
+                super().__init__()
+                self.quant, self.model, self.dequant = QuantStub(), model, DeQuantStub()
+
+            def forward(self, x):
+                return self.dequant(self.model(self.quant(x)))
+
+        torch.manual_seed(0)
+        x = torch.rand(1500, 6)
+        y = (x[:, 0] + x[:, 1] > 1.0).long()
+        net = Wrapper(Block([nn.Linear(6, 16), activation(), nn.Identity(), nn.Dropout(0.1), nn.Linear(16, 16), activation(), nn.Dropout(0.1),
+                             nn.Linear(16, 2)]))
+        net.qconfig = torch.quantization.get_default_qat_qconfig(qconfig_name)
+        if consistent:
+            net.qconfig = consistent_weight_qconfig(net.qconfig)
+        prepare_qat(net, inplace=True)
+        optimizer = torch.optim.Adam(net.parameters(), lr=0.01)
+        for _ in range(120):
+            net.train()
+            optimizer.zero_grad()
+            nn.functional.cross_entropy(net(x), y).backward()
+            optimizer.step()
+        net.eval()
+        fake = copy.deepcopy(net)
+        fake.apply(disable_observer)
+        if consistent:                      # what autogluon_to_pytorch_qat.py --consistent_weight_quantizer does before convert()
+            net.apply(disable_observer)
+        loader = [(x[i:i + 256], y[i:i + 256]) for i in range(0, len(x), 256)]
+        return fake, convert(net), loader
+
+    def test_faithful_conversion_of_a_relu_network(self):
+        from utils.quantization import compare_fake_quantized_and_int8
+        fake, int8, loader = self.build(__import__('torch').nn.ReLU)
+        report = compare_fake_quantized_and_int8(fake, int8, loader)
+        stages = {row['stage']: row for row in report['stages']}
+        self.assertEqual(report['rows'], 1500)
+        self.assertEqual([row['type'] for row in report['stages']], ['Quantize', 'Linear', 'ReLU', 'Linear', 'ReLU', 'Linear', 'DeQuantize'])
+        self.assertFalse(any(row['qparams_differ'] for row in report['stages']))        # a ReLU keeps the grid of the Linear before it
+        self.assertLess(stages['quant']['cumulative_max_lsb'], 1e-3)
+        self.assertLess(stages['model.main_block.1']['local_max_lsb'], 1e-3)             # a ReLU adds no error of its own
+        for name in ('model.main_block.0', 'model.main_block.4', 'model.main_block.7'):
+            self.assertLess(stages[name]['local_max_lsb'], 3.0)                         # rounding of one or two steps, no more
+            self.assertLess(stages[name]['local_mean_lsb'], 0.5)
+            self.assertLess(stages[name]['input_off_grid_max_lsb'], 1e-3)               # both quantize every activation the same way (float noise)
+            self.assertLess(stages[name]['bias_over_int32'], 1.0)
+            self.assertGreater(stages[name]['requant_scale'], 0.0)
+        self.assertGreater(report['decision']['agree'] / report['decision']['rows'], 0.97)
+
+    def test_it_reads_the_models_and_changes_nothing(self):
+        import torch
+        from utils.quantization import compare_fake_quantized_and_int8
+        fake, int8, loader = self.build(torch.nn.ReLU)
+        state = {key: value.clone() for key, value in fake.state_dict().items()}
+        hooks = [len(module._forward_hooks) for module in fake.modules()] + [len(module._forward_hooks) for module in int8.modules()]
+        output = fake(loader[0][0]).clone()
+        compare_fake_quantized_and_int8(fake, int8, loader)
+        self.assertTrue(all(torch.equal(state[key], value) for key, value in fake.state_dict().items()))
+        self.assertEqual(hooks, [len(module._forward_hooks) for module in fake.modules()] + [len(module._forward_hooks) for module in int8.modules()])
+        self.assertTrue(torch.equal(output, fake(loader[0][0])))
+
+    def test_it_finds_a_stage_whose_quantization_differs(self):
+        import copy
+        import torch
+        from utils.quantization import compare_fake_quantized_and_int8
+        fake, int8, loader = self.build(torch.nn.ReLU)
+        baseline = {row['stage']: row for row in compare_fake_quantized_and_int8(fake, int8, loader)['stages']}
+        broken = copy.deepcopy(fake)
+        broken.model.main_block[0].activation_post_process.activation_post_process.max_val.mul_(4.0)     # a wider range at the output of the first Linear
+        report = compare_fake_quantized_and_int8(broken, int8, loader)
+        stages = {row['stage']: row for row in report['stages']}
+        self.assertTrue(stages['model.main_block.0']['qparams_differ'])
+        self.assertFalse(stages['quant']['qparams_differ'])
+        self.assertGreater(stages['model.main_block.4']['input_off_grid_mean_lsb'], 0.1)    # the fake network feeds the second Linear another grid
+        self.assertGreater(stages['model.main_block.0']['local_mean_lsb'], baseline['model.main_block.0']['local_mean_lsb'] + 0.2)
+
+    def test_tanh_has_the_same_fixed_parameters_in_both_models(self):
+        """PyTorch quantizes a Tanh with scale 1/128 and zero point 128 in the fake-quantized and in the INT8 model alike (checked here because the
+        question was whether the INT8 model of the tanh networks quantizes that output differently)."""
+        import torch
+        from utils.quantization import compare_fake_quantized_and_int8
+        fake, int8, loader = self.build(torch.nn.Tanh)
+        report = compare_fake_quantized_and_int8(fake, int8, loader)
+        tanh = [row for row in report['stages'] if row['type'] == 'Tanh']
+        self.assertEqual(len(tanh), 2)
+        for row in tanh:
+            self.assertAlmostEqual(row['int8_scale'], 1 / 128)
+            self.assertEqual(row['int8_zero_point'], 128)
+            self.assertFalse(row['qparams_differ'])
+
+    def test_report_text_and_csv(self):
+        import torch
+        from utils.quantization import STAGE_COLUMNS, compare_fake_quantized_and_int8, format_conversion_report, write_conversion_csv
+        fake, int8, loader = self.build(torch.nn.ReLU)
+        report = compare_fake_quantized_and_int8(fake, int8, loader, max_rows=300)
+        self.assertEqual(report['rows'], 300)
+        text = '\n'.join(format_conversion_report(report))
+        for expected in ('Conversion diagnostic on 300 test rows', 'model.main_block.7', 'Logits: mean margin', 'Decisions: fake-quantized and INT8 agree'):
+            self.assertIn(expected, text)
+        path = os.path.join(tempfile.mkdtemp(), 'diagnostic.csv')
+        write_conversion_csv(report, path)
+        table = pd.read_csv(path)
+        self.assertEqual(list(table.columns), STAGE_COLUMNS)
+        self.assertEqual(len(table), len(report['stages']))
+
+    def test_script_option_is_defined_and_needs_qat(self):
+        source = (SCRIPTS / 'autogluon_to_pytorch_qat.py').read_text(encoding='utf-8')
+        self.assertIn("'--diagnose_conversion'", source)
+        self.assertIn("'--diagnose_rows'", source)
+        self.assertIn('if args.diagnose_conversion and not args.qat', source)
+        self.assertIn("'--consistent_weight_quantizer'", source)
+        self.assertIn('if args.consistent_weight_quantizer and not args.qat', source)
+        # the observers are frozen right before the conversion only under the option: the original protocol converts the live model
+        self.assertRegex(source, r'if args\.consistent_weight_quantizer:\n(\s*#[^\n]*\n)*\s*qat_model\.apply\(disable_observer\)\n\s*qat_model = convert\(qat_model\)')
+
+    def test_consistent_weight_quantizer_scale_and_weights_match_the_int8_model(self):
+        """With the plain FakeQuantize for the weights (and the observers frozen before convert()) the INT8 weights are the fake-quantized ones: same
+        scale, same codes. The report prints the ratio of the two scales (the fused default is 0.39 % off in PyTorch 2.1 and may be 1 elsewhere)."""
+        import torch
+        from utils.quantization import compare_fake_quantized_and_int8
+        fake, int8, loader = self.build(torch.nn.ReLU, consistent=True)
+        report = compare_fake_quantized_and_int8(fake, int8, loader)
+        linear = [row for row in report['stages'] if row['type'] == 'Linear']
+        self.assertEqual(len(linear), 3)
+        for row in linear:
+            self.assertAlmostEqual(row['weight_scale_fake_over_int8'], 1.0, places=6)
+            self.assertEqual(row['weight_codes_differ_fraction'], 0.0)
+            self.assertLess(row['weight_max_diff_lsb'], 1e-3)
+        default_fake, default_int8, _ = self.build(torch.nn.ReLU)
+        default = [row for row in compare_fake_quantized_and_int8(default_fake, default_int8, loader)['stages'] if row['type'] == 'Linear']
+        for row in default:
+            self.assertTrue(0.9 < row['weight_scale_fake_over_int8'] < 1.1)
+
+    def test_consistent_weight_qconfig_keeps_everything_else_of_the_configuration(self):
+        import torch
+        from torch.ao.quantization import FakeQuantize, QConfig, default_qconfig
+        from torch.ao.quantization.fake_quantize import FusedMovingAvgObsFakeQuantize
+        from utils.quantization import consistent_weight_qconfig
+        for name in ('qnnpack', 'onednn', 'x86', 'fbgemm'):
+            base = torch.quantization.get_default_qat_qconfig(name)
+            fused = base.weight()
+            self.assertIsInstance(fused, FusedMovingAvgObsFakeQuantize)
+            changed = consistent_weight_qconfig(base)
+            self.assertIsInstance(changed, QConfig)
+            self.assertIs(changed.activation, base.activation)                          # activations keep their (consistent) fused quantizer
+            plain = changed.weight()
+            self.assertIs(type(plain), FakeQuantize)                                     # not the fused kernel
+            self.assertIs(type(plain.activation_post_process), type(fused.activation_post_process))
+            for attribute in ('dtype', 'qscheme', 'quant_min', 'quant_max', 'ch_axis'):
+                self.assertEqual(getattr(plain, attribute), getattr(fused, attribute), f'{name}: {attribute}')
+        # a configuration whose weight quantizer is not the fused one is returned as it is (the script reports that the option did nothing)
+        self.assertIs(consistent_weight_qconfig(default_qconfig), default_qconfig)
+
+    def test_diagnostic_handles_per_channel_weights(self):
+        """The x86 / fbgemm QAT configuration quantizes the weights per output channel: the report must still be produced."""
+        import torch
+        from utils.quantization import compare_fake_quantized_and_int8, format_conversion_report
+        fake, int8, loader = self.build(torch.nn.ReLU, qconfig_name='x86')
+        report = compare_fake_quantized_and_int8(fake, int8, loader)
+        linear = [row for row in report['stages'] if row['type'] == 'Linear']
+        self.assertEqual(len(linear), 3)
+        for row in linear:
+            self.assertGreater(row['weight_scale_int8'], 0.0)
+            self.assertTrue(0.9 < row['weight_scale_fake_over_int8'] < 1.1)
+            self.assertLess(row['weight_max_diff_lsb'], 2.0)
+        self.assertIn('fake/INT8', '\n'.join(format_conversion_report(report)))
+
+
+class QuantizationAblationTests(unittest.TestCase):
+    """The helpers of quantization_ablation.py apply, in float, one part of what the converted INT8 model does to an FP32 network."""
+
+    @staticmethod
+    def small_network():
+        import torch
+        import torch.nn as nn
+        torch.manual_seed(0)
+
+        class Block(nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.main_block = nn.Sequential(nn.Linear(6, 16), nn.ReLU(), nn.Dropout(0.1), nn.Linear(16, 2))
+
+            def forward(self, x):
+                return self.main_block(x)
+
+        class Wrapper(nn.Module):
+            def __init__(self, model):
+                super().__init__()
+                self.quant, self.model, self.dequant = torch.quantization.QuantStub(), model, torch.quantization.DeQuantStub()
+
+            def forward(self, x):
+                return self.dequant(self.model(self.quant(x)))
+        return Block(), Wrapper
+
+    def test_uint8_grid_matches_pytorchs_observer(self):
+        import torch
+        from torch.ao.quantization import MinMaxObserver
+        from utils.quantization import uint8_grid_from_range
+        for low, high in ((0.0, 1.0), (-0.2921928, 158.0378), (-1.0, 1.0), (2.0, 5.0), (-5.0, -1.0)):
+            observer = MinMaxObserver(dtype=torch.quint8, qscheme=torch.per_tensor_affine)
+            observer(torch.tensor([low, high]))
+            scale, zero_point = observer.calculate_qparams()
+            mine = uint8_grid_from_range(low, high)
+            self.assertAlmostEqual(mine[0], float(scale), places=6)
+            self.assertEqual(mine[1], int(zero_point))
+
+    def test_rounding_to_the_grid_is_what_the_quantize_op_does(self):
+        import torch
+        from utils.quantization import round_to_uint8_grid
+        torch.manual_seed(0)
+        x = torch.rand(500, 8) * 3 - 0.5                      # part of it falls outside the range and is clamped
+        scale, zero_point = 0.0123, 40
+        mine = round_to_uint8_grid(x, scale, zero_point)
+        real = torch.dequantize(torch.quantize_per_tensor(x, scale, zero_point, torch.quint8))
+        self.assertLessEqual(float((mine - real).abs().max()), scale * 1.001)            # at most a tie rounded the other way
+        self.assertLess(float((mine != real).float().mean()), 0.001)
+        self.assertLessEqual(float(mine.max()), (255 - zero_point) * scale + 1e-6)         # clamped at the top of the range
+        self.assertGreaterEqual(float(mine.min()), -zero_point * scale - 1e-6)
+
+    def test_int8_weights_are_those_of_the_post_training_conversion(self):
+        import copy
+        import torch
+        import torch.quantization as tq
+        from utils.quantization import set_quantized_engine, with_int8_weights
+        set_quantized_engine('onednn' if 'onednn' in torch.backends.quantized.supported_engines else 'qnnpack')
+        network, Wrapper = self.small_network()
+        before = copy.deepcopy(network.state_dict())
+        rounded = with_int8_weights(network)
+        self.assertTrue(all(torch.equal(before[key], value) for key, value in network.state_dict().items()))     # the model itself is not touched
+        wrapped = Wrapper(copy.deepcopy(network))
+        wrapped.eval()
+        wrapped.qconfig = tq.get_default_qconfig('qnnpack')
+        tq.prepare(wrapped, inplace=True)
+        wrapped(torch.rand(64, 6))
+        tq.convert(wrapped, inplace=True)
+        for index in (0, 3):
+            converted = wrapped.model.main_block[index].weight().dequantize()
+            self.assertTrue(torch.allclose(converted, rounded.main_block[index].weight, atol=1e-6))
+            self.assertTrue(torch.equal(network.main_block[index].bias, rounded.main_block[index].bias))        # biases stay in float
+            self.assertFalse(torch.equal(network.main_block[index].weight, rounded.main_block[index].weight))   # and the weights did change
+
+    def test_read_input_grid_from_a_converted_checkpoint(self):
+        import copy
+        import torch
+        import torch.quantization as tq
+        from utils.quantization import read_input_grid, set_quantized_engine
+        set_quantized_engine('onednn' if 'onednn' in torch.backends.quantized.supported_engines else 'qnnpack')
+        network, Wrapper = self.small_network()
+        wrapped = Wrapper(copy.deepcopy(network))
+        wrapped.eval()
+        wrapped.qconfig = tq.get_default_qconfig('qnnpack')
+        tq.prepare(wrapped, inplace=True)
+        wrapped(torch.rand(64, 6) * 4 - 1)
+        tq.convert(wrapped, inplace=True)
+        folder = tempfile.mkdtemp()
+        path = os.path.join(folder, 'qat_pytorch_model_exp1.pth')
+        torch.save(wrapped.state_dict(), path)
+        scale, zero_point = read_input_grid(path)
+        self.assertAlmostEqual(scale, float(wrapped.quant.scale), places=7)
+        self.assertEqual(zero_point, int(wrapped.quant.zero_point))
+        self.assertIsNone(read_input_grid(os.path.join(folder, 'missing.pth')))
+        other = os.path.join(folder, 'other.pth')
+        torch.save({'something': torch.zeros(1)}, other)
+        self.assertIsNone(read_input_grid(other))
+
+    def test_logged_accuracies_and_script_options(self):
+        sys.path.insert(0, str(SCRIPTS))
+        source = (SCRIPTS / 'quantization_ablation.py').read_text(encoding='utf-8')
+        for option in ("'--predictor_path'", "'--data_dir_template'", "'--models_dir'", "'--experiments'", "'--seeds'", "'--output_csv'"):
+            self.assertIn(option, source)
+        self.assertIn('experiment == 5', source)                 # Experiment 5 prunes features: not evaluated here
+        log = ('Accuracy of the normal model on the test dataset: 95.12%\nSize (KB): 1\nAccuracy of the QAT model before conversion (fake quantization) '
+               'on the test dataset: 80.50%\nAccuracy of the QAT model on the test dataset: 80.25%\n')
+        folder = tempfile.mkdtemp()
+        with open(os.path.join(folder, 'execution_log_exp100600.txt'), 'w', encoding='utf-8') as handle:
+            handle.write(log)
+        # the function lives in a script that imports AutoGluon: evaluate only its source here
+        namespace = {'os': os, 're': __import__('re')}
+        start = source.index('def logged_accuracies')
+        exec(source[start:source.index('def main')], namespace)
+        self.assertEqual(namespace['logged_accuracies'](folder, 100600), (95.12, 80.50, 80.25))
+        self.assertEqual(namespace['logged_accuracies'](folder, 100601), (None, None, None))
+
+
+class ConsistentRunWiringTests(unittest.TestCase):
+    """--consistent-weight-quantizer / --diagnose-conversion through cluster/submit_experiments.sh and run_multiseed.py: the original protocol's
+    commands do not change, and a run with the new quantizer cannot be written over the original protocol's folder."""
+
+    def flags(self, experiment=7):
+        from utils.experiments import experiment_flags
+        return experiment_flags(experiment)
+
+    def test_flags_are_added_once_and_in_order(self):
+        from run_multiseed import add_optional_flags
+        base = self.flags()
+        self.assertEqual(add_optional_flags(base, 'x/compressed_models_qatfp32'), base)                        # nothing asked: nothing changes
+        self.assertEqual(add_optional_flags(base, 'x/compressed_models_qatfp32', keep_batchnorm=True), base + ' --keep_batchnorm')
+        full = add_optional_flags(base, 'x/compressed_models_consistent/', True, True, True)                   # a trailing slash is fine
+        self.assertEqual(full, base + ' --keep_batchnorm --consistent_weight_quantizer --diagnose_conversion')
+        self.assertEqual(add_optional_flags(full, 'x/compressed_models_consistent', True, True, True), full)    # never twice
+
+    def test_the_new_quantizer_cannot_go_to_another_folder_or_without_qat(self):
+        from run_multiseed import add_optional_flags
+        base = self.flags()
+        for folder in ('x/compressed_models_qatfp32', 'x/compressed_models', 'x/compressed_models_bnfold'):
+            with self.assertRaises(ValueError, msg=folder):
+                add_optional_flags(base, folder, consistent_weight_quantizer=True)
+        with self.assertRaises(ValueError):                                                                        # also when the flag comes in --extra_args
+            add_optional_flags(base + ' --consistent_weight_quantizer', 'x/compressed_models_qatfp32')
+        for flag in ('consistent_weight_quantizer', 'diagnose_conversion'):
+            with self.assertRaises(ValueError):
+                add_optional_flags('--normal', 'x/compressed_models_consistent', **{flag: True})                 # no --qat: nothing to act on
+
+    def test_run_multiseed_lists_the_new_options(self):
+        result = subprocess.run([sys.executable, str(SCRIPTS / 'run_multiseed.py'), '--help'], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr[-500:])
+        self.assertIn('--consistent_weight_quantizer', result.stdout)
+        self.assertIn('--diagnose_conversion', result.stdout)
+
+    @unittest.skipUnless(shutil.which('bash'), 'bash is not available')
+    def test_submit_script_dry_run(self):
+        script = 'cluster/submit_experiments.sh'
+        check = subprocess.run(['bash', '-n', script], cwd=ROOT, capture_output=True, text=True)
+        if check.returncode != 0:
+            self.skipTest(f'this bash cannot read the script: {check.stderr[-200:]}')
+
+        def dry(*options):
+            result = subprocess.run(['bash', script, 'TON_IoT', *options, '--dry-run'], cwd=ROOT, capture_output=True, text=True,
+                                    env=dict(os.environ, PROJECT_DIR='/p/automl_nids'))
+            return result.returncode, result.stdout + result.stderr
+
+        code, text = dry('--keep-batchnorm', '--consistent-weight-quantizer', '--diagnose-conversion', '--run-name', 'consistent', '--experiments', '7')
+        self.assertEqual(code, 0, text[-400:])
+        self.assertIn('--job-name=ton-consistent-exp7', text)
+        self.assertIn('--experiment 7 --keep_batchnorm --consistent_weight_quantizer --diagnose_conversion', text)
+        self.assertIn('/compressed_models_consistent', text)
+        code, text = dry('--keep-batchnorm', '--consistent-weight-quantizer', '--experiments', '7')                 # no --run-name: stops
+        self.assertNotEqual(code, 0)
+        self.assertIn('--run-name', text)
+        code, text = dry('--keep-batchnorm', '--consistent-weight-quantizer', '--run-name', 'qatfp32', '--experiments', '7')   # the original folder: stops
+        self.assertNotEqual(code, 0)
+        code, text = dry('--keep-batchnorm', '--run-name', 'qatfp32', '--experiments', '7')                          # the original protocol: command as before
+        self.assertEqual(code, 0, text[-400:])
+        self.assertIn('/compressed_models_qatfp32', text)
+        self.assertNotIn('consistent', text)
+        self.assertNotIn('--diagnose_conversion', text)
+
+
+def execution_log(normal_validation, normal_test, qat_validation, qat_test, with_validation=True):
+    """The parts of an execution_log_exp<N>.txt that parse_log_file() reads (format written by autogluon_to_pytorch_qat.py: it prints the validation
+    accuracy as a fraction; every argument of this function is in %)."""
+    restored = (lambda value: f'Restored best checkpoint (val_accuracy={value / 100:.4f})\n') if with_validation else (lambda value: '')
+    return ('Training Normal PyTorch Model:\nEpoch [1/3], Loss: 0.4000\nValidation Loss: 0.3, Validation Accuracy: 0.9000\n' + restored(normal_validation) +
+            f'Accuracy of the normal model on the test dataset: {normal_test:.2f}%\nSize (KB): 12.50\n'
+            'Training QAT PyTorch Model:\nEpoch [1/3], Loss: 0.3000\nValidation Loss: 0.2, Validation Accuracy: 0.9100\n' + restored(qat_validation) +
+            f'Accuracy of the QAT model on the test dataset: {qat_test:.2f}%\nSize (KB): 3.10\n')
+
+
+class ValidationAndRescalingTests(unittest.TestCase):
+    """SCI-005 (validation accuracy stored next to the test accuracy) and PERF-001 (one vectorized near-zero rescaling)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = tempfile.mkdtemp()
+        cls.root = os.path.join(cls.tmp, 'DS', 'balanced_binary')
+        cls.models = os.path.join(cls.root, 'compressed_models')
+        os.makedirs(cls.models)
+        # experiment -> (FP32 validation, FP32 test, QAT validation, QAT test) of seeds 0 and 1; experiment 4 is better on validation, experiment 3 on test
+        values = {3: [(98.0, 97.0, 97.5, 96.5), (98.2, 97.2, 97.7, 96.7)], 4: [(99.0, 96.0, 98.5, 95.5), (99.2, 96.2, 98.7, 95.7)]}
+        for experiment, seeds in values.items():
+            rows = []
+            for seed, (normal_validation, normal_test, qat_validation, qat_test) in enumerate(seeds):
+                number = 100000 + experiment * 100 + seed
+                with open(os.path.join(cls.models, f'execution_log_exp{number}.txt'), 'w') as handle:
+                    handle.write(execution_log(normal_validation, normal_test, qat_validation, qat_test))
+                rows.append({'seed': seed, 'normal_test_accuracy': normal_test, 'qat_test_accuracy': qat_test, 'qat_fake_accuracy': qat_test + 0.1})
+            pd.DataFrame(rows).to_csv(os.path.join(cls.models, f'multiseed_exp{experiment}_results.csv'), index=False)       # a CSV that predates the new columns
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+
+    def test_log_parser_reads_the_validation_accuracy_of_both_trainings_in_percent(self):
+        from utils.log_parsing import parse_log_file
+        path = os.path.join(self.tmp, 'log.txt')
+        with open(path, 'w') as handle:
+            handle.write(execution_log(98.67, 98.64, 98.12, 98.42))
+        parsed = parse_log_file(path)
+        self.assertAlmostEqual(parsed['normal_val_accuracy'], 98.67, places=6)
+        self.assertAlmostEqual(parsed['qat_val_accuracy'], 98.12, places=6)
+        self.assertAlmostEqual(parsed['qat_test_accuracy'], 98.42)           # the numbers it already parsed are unchanged
+
+    def test_log_parser_leaves_none_when_the_log_predates_the_line(self):
+        from utils.log_parsing import parse_log_file
+        path = os.path.join(self.tmp, 'old_log.txt')
+        with open(path, 'w') as handle:
+            handle.write(execution_log(0, 98.64, 0, 98.42, with_validation=False))
+        parsed = parse_log_file(path)
+        self.assertIsNone(parsed['normal_val_accuracy'])
+        self.assertIsNone(parsed['qat_val_accuracy'])
+        self.assertAlmostEqual(parsed['normal_test_accuracy'], 98.64)
+
+    def test_validation_is_recovered_from_the_logs_when_the_csv_has_no_columns(self):
+        import contextlib
+        import io
+        from utils.results import load_multiseed, with_validation
+        runs = load_multiseed(self.root, 'compressed_models', 3)
+        self.assertNotIn('normal_val_accuracy', runs)
+        filled = with_validation(runs, self.root, 'compressed_models', 3)
+        self.assertEqual(list(filled['normal_val_accuracy']), [98.0, 98.2])
+        self.assertEqual(list(filled['qat_val_accuracy']), [97.5, 97.7])
+        # a CSV that already has the columns keeps its own values (the logs are not read)
+        runs['normal_val_accuracy'] = [50.0, 60.0]
+        runs['qat_val_accuracy'] = [51.0, 61.0]
+        self.assertEqual(list(with_validation(runs, self.root, 'compressed_models', 3)['normal_val_accuracy']), [50.0, 60.0])
+        # a missing log gives NaN and a warning, not an exception
+        os.remove(os.path.join(self.models, 'execution_log_exp100301.txt'))
+        try:
+            with contextlib.redirect_stdout(io.StringIO()) as printed:
+                partial = with_validation(load_multiseed(self.root, 'compressed_models', 3), self.root, 'compressed_models', 3)
+            self.assertEqual(partial['normal_val_accuracy'].iloc[0], 98.0)
+            self.assertTrue(np.isnan(partial['normal_val_accuracy'].iloc[1]))
+            self.assertIn('WARNING', printed.getvalue())
+        finally:
+            with open(os.path.join(self.models, 'execution_log_exp100301.txt'), 'w') as handle:
+                handle.write(execution_log(98.2, 97.2, 97.7, 96.7))
+
+    def test_validation_table_shows_both_accuracies_and_both_rankings(self):
+        out = os.path.join(self.tmp, 'validation_out')
+        result = run([sys.executable, SCRIPTS / 'build_validation_test_table.py', '--dataset', f'DS={self.root}', '--experiments', '3', '4', '--output_dir', out])
+        self.assertEqual(result.returncode, 0, result.stderr[-1500:])
+        table = pd.read_csv(os.path.join(out, 'validation_test_table.csv')).set_index('experiment')
+        self.assertAlmostEqual(table.loc[3, 'fp32_val_mean'], 98.1)
+        self.assertAlmostEqual(table.loc[3, 'fp32_test_mean'], 97.1)
+        self.assertAlmostEqual(table.loc[4, 'qat_val_mean'], 98.6)
+        self.assertAlmostEqual(table.loc[4, 'int8_test_mean'], 95.6)
+        text = pathlib.Path(out, 'validation_test_table.md').read_text(encoding='utf-8')
+        self.assertIn('Exp. 4 > Exp. 3', text)                       # by validation
+        self.assertIn('Exp. 3 > Exp. 4', text)                       # by test
+        self.assertIn('no (Exp. 4 by validation, Exp. 3 by test)', text)
+
+    def test_rescale_near_zero_is_the_per_cell_rule_it_replaces(self):
+        from utils.preprocessing import NEAR_ZERO_THRESHOLD, rescale_near_zero
+        factor = 1e6
+        edge = [0.0, -0.0, 1e-7, -1e-7, 9.99999e-7, 1e-6, -1e-6, 1.000001e-6, 5e-324, 0.5, 1.0, -3.2, 1e12, np.nan, np.inf, -np.inf]
+        rng = np.random.default_rng(0)
+        frame = pd.DataFrame({'a': edge, 'b': rng.choice(edge, len(edge)), 'c': rng.lognormal(-14, 3, len(edge)) * rng.choice([-1, 1], len(edge)),
+                              'n': np.arange(len(edge)) % 3})                                 # an integer column: its zeros are rescaled to 0.0 and cast back
+        original_rule = lambda x: x * factor if abs(x) < NEAR_ZERO_THRESHOLD else x
+        cell_by_cell = frame.map(original_rule) if hasattr(frame, 'map') else frame.applymap(original_rule)
+        vectorized = rescale_near_zero(frame, factor)
+        self.assertEqual(list(vectorized.columns), list(frame.columns))
+        for column in frame.columns:
+            np.testing.assert_array_equal(vectorized[column].to_numpy(), cell_by_cell[column].to_numpy(), err_msg=column)
+            self.assertEqual(vectorized[column].astype(frame[column].dtype).dtype, frame[column].dtype)
+        np.testing.assert_array_equal(vectorized['n'].astype(frame['n'].dtype).to_numpy(), frame['n'].to_numpy())     # integer zeros stay zeros
+        array = frame[['a', 'b', 'c']].to_numpy()
+        np.testing.assert_array_equal(rescale_near_zero(array, factor), np.where(np.abs(array) < 1e-6, array * factor, array))       # array path = the old expression
+        self.assertEqual(rescale_near_zero(array, factor).dtype, np.float64)
+
+    def test_the_scripts_use_the_shared_rescaling_and_the_dead_option_is_gone(self):
+        for name in ('autogluon_to_pytorch_qat.py', 'evaluate_checkpoint_metrics.py', 'per_family_recall.py', 'robustness_noise_eval.py',
+                     'verify_functional_equivalence.py', 'input_resolution_diagnostic.py'):
+            text = (SCRIPTS / name).read_text(encoding='utf-8')
+            self.assertIn('rescale_near_zero', text, name)
+            self.assertNotIn('applymap', text, name)
+            self.assertNotIn('< 1e-6', text, name)                       # the threshold is NEAR_ZERO_THRESHOLD, defined once
+            self.assertNotIn('>= 1e-6', text, name)
+        self.assertNotIn('modify_test', (SCRIPTS / 'autogluon_to_pytorch_qat.py').read_text(encoding='utf-8'))
+        for name in ('load_model_from_predictor', 'deep_get_size', 'CDataJSONEncoder'):
+            self.assertNotIn(name, (SCRIPTS / 'utils' / 'common.py').read_text(encoding='utf-8'))
+
+
 class DefinitionTests(unittest.TestCase):
     def test_experiment_numbers_round_trip(self):
         from utils.experiments import EXPERIMENTS, experiment_number, split_experiment_number

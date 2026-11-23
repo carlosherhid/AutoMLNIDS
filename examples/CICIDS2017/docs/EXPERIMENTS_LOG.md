@@ -33,6 +33,22 @@ The training log also prints the accuracy of the fake-quantized model and of the
 or `--prune_features` produce are no longer written next to the dataset (parallel runs overwrote each other's files); `--save_processed_csv` writes them
 into the run's `--output_dir`.
 
+**Conversion diagnostics (optional, off by default).** `autogluon_to_pytorch_qat.py --diagnose_conversion` (needs `--qat`) compares the INT8 model with the
+fake-quantized one on the test rows, stage by stage, after every reported number and without changing any of them: the error of each stage in quantization
+steps (cumulative, and local, with each INT8 stage fed the input of the fake-quantized model), the quantization parameters, the weights of every Linear (share at
+code 0 and saturated, requantization multiplier, bias against int32, distance to the fake-quantized weights, ratio of the two weight scales) and the class margins
+of the logits; it writes `conversion_diagnostic_exp<N>.csv` into `--output_dir`. `--consistent_weight_quantizer` (needs `--qat`) trains the QAT model with a plain
+`FakeQuantize` for the weights, whose scale comes from the observer as in `convert()`, and freezes the observers before `convert()`. The default fused weight
+quantizer of PyTorch 2.1 derives a symmetric int8 scale as max(max/127, |min|/128) while `convert()` uses max(|min|, max)/127.5 (measured on the CPU with PyTorch
+2.1, and on a GPU node of the cluster with PyTorch 2.4.1: in every Linear layer of the runs checked, the ratio of the fake-quantized scale to the INT8 one was
+0.99609-0.99610 or 1.00391-1.00394). The option changes the QAT numerics, so give it its own `--output_dir`; without it every number is that of
+the original protocol. With Experiment 7 of CICIDS2017 (BatchNorm folded, seeds 0 and 3) the INT8 accuracy went from 94.07 % and 55.63 % to 99.62 % and 99.64 %,
+equal to the fake-quantized accuracy, and the local error of the first Linear from 6.3 and 7.2 quantization steps to 0.000; with Experiment 6 of TON_IoT and
+Experiment 4 of UNSW-NB15 (five seeds each) the gap between the fake-quantized and the INT8 accuracy went to 0.00 points while the INT8 accuracy did not change
+beyond the seed-to-seed noise. `quantization_ablation.py` (evaluation only; written and unit-tested on synthetic data, **not yet run on real results**) measures, on
+the FP32 checkpoint of each run, the accuracy with only the input rounded to the uint8 grid of its QAT model, only the weights rounded to the int8 grid, both, and the
+real post-training INT8 model.
+
 Seed *S* of experiment *N* is run number `100000 + N*100 + S`: `normal_pytorch_model_exp<run>.pth`,
 `qat_pytorch_model_exp<run>.pth` and `execution_log_exp<run>.txt` in `compressed_models/`, and `multiseed_exp<N>_results.csv`
 with the five seeds. Seed *S* is trained and tested on its own data split, `split_<S>`.
@@ -103,6 +119,25 @@ done
 python scripts/run_multiseed.py --experiment 5 --important_features_file <data>/balanced_binary/split_0/automl_search/feature_ranking_custom_sbe/important_features.txt --predictor_path <data>/balanced_binary/split_0/automl_search --data_dir_template "<data>/balanced_binary/split_{seed}" --output_dir <data>/balanced_binary/compressed_models --epochs 100 --batch_size 256 --seeds 0 1 2 3 4
 ```
 
+**Main protocol of the paper (the three datasets; Experiments 1, 2, 3, 4, 6, 7 and 8).** The FP32 network is trained first with its BatchNorm layers (folded into the
+next `Linear` when the network has them), the QAT starts from those folded weights, and the weight fake-quantizer rounds on the grid `convert()` uses. The runs go to
+their own folder (the name must contain `consistent`; `run_multiseed.py` and `submit_experiments.sh` refuse any other):
+
+```bash
+export OMP_NUM_THREADS=6
+for N in 1 2 3 4 6 7 8; do
+  python scripts/run_multiseed.py --experiment $N --keep_batchnorm --consistent_weight_quantizer --diagnose_conversion --predictor_path <data>/balanced_binary/split_0/automl_search --data_dir_template "<data>/balanced_binary/split_{seed}" --output_dir <data>/balanced_binary/compressed_models_consistent --epochs 100 --batch_size 256 --seeds 0 1 2 3 4
+done
+# on the SLURM cluster, per dataset (the same seven experiments):
+bash code/cluster/submit_experiments.sh <DATASET> --keep-batchnorm --consistent-weight-quantizer --diagnose-conversion --run-name consistent --experiments "1 2 3 4 6 7 8"
+```
+
+`--diagnose_conversion` only adds the layer-by-layer comparison of the INT8 and the fake-quantized model; no reported number depends on it. The commands above without
+`--keep_batchnorm` and `--consistent_weight_quantizer` (folder `compressed_models`) are the original protocol (BatchNorm-free replica, QAT from random weights, the
+default weight quantizer of PyTorch), kept for `CICIDS2017_improved` and `TON_IoT`; with `--keep_batchnorm` only, they are the same protocol as the main one with the default
+weight quantizer, the arm of the sensitivity analysis of the quantizer (`compressed_models_bnfold` by default; `compressed_models_qatfp32` with `--run-name qatfp32`, as
+used for `CICIDS2017_improved` and `TON_IoT`).
+
 A single run (one seed, one split) is `scripts/autogluon_to_pytorch_qat.py` with the flags of the table, `--data_dir
 <data>/balanced_binary/split_<S>`, `--seed <S>` and `--experiment_number <run>`.
 
@@ -132,7 +167,8 @@ python scripts/run_analyses.py --data_root <data>/balanced_binary --stages sweep
 ## 6. Tables
 
 The tables of the paper are built from the files above. Both table scripts take the datasets as `NAME=ROOT[,MODELS_DIR]`
-(`ROOT` = `<data>/<dataset>/balanced_binary`; `MODELS_DIR` = `compressed_models`, or `compressed_models_bnfold` for the BatchNorm-folded runs):
+(`ROOT` = `<data>/<dataset>/balanced_binary`; `MODELS_DIR` = `compressed_models`, `compressed_models_bnfold` for the BatchNorm-folded runs with the default weight
+quantizer, or `compressed_models_consistent` for the main protocol, which is the one of the three datasets in the paper):
 
 ```bash
 python scripts/build_metrics_table.py --dataset CICIDS2017_improved=<data>/CICIDS2017_improved/balanced_binary \
@@ -146,6 +182,11 @@ python scripts/build_preprocessing_table.py --dataset <the same datasets> --outp
 * `build_preprocessing_table.py` (Experiments 3, 4, 6, 7 and 8): the same metrics per input representation, the number of seeds whose INT8 model
   loses more than 2 points, and the paired comparisons of Experiment 4 with each alternative (seed by seed, since seed *i* is trained and tested on
   `split_<i>`): mean difference with its 95 % interval, median, seeds ahead, paired t-test, exact Wilcoxon test and Holm-adjusted p.
+* `build_validation_test_table.py` (finding SCI-005): the best validation accuracy of every FP32 and QAT training next to its test accuracy, and the
+  experiments ranked by each (`--experiments`, default 3 4 6 7 8; all seven of the main protocol with `--experiments 1 2 3 4 6 7 8`), so that a reader can see whether a choice made on the validation set is the one the test set would make. `run_multiseed.py`
+  stores `normal_val_accuracy` and `qat_val_accuracy` in the CSV of every new run (the `Restored best checkpoint (val_accuracy=...)` line of the log);
+  for older CSVs the script parses them from the execution logs next to them. The validation accuracy is the maximum over the epochs (selection-biased
+  upwards) and, for QAT, that of the fake-quantized model during training, not of the INT8 model.
 * The trade-off table comes from `analyses/tradeoff_table_*.csv` (its AutoGluon accuracy is that of a run with the original input), the AutoGluon/replica
   agreement from `analyses/functional_equivalence_exp<N>.csv`, and the on-device evaluation from the seed-0 checkpoints of Experiment 4
   (`examples/IoT_test/m5stack_ids_eval/`).

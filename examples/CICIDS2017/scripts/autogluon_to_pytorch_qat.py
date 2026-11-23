@@ -19,8 +19,9 @@ import torch.nn.utils.prune as prune
 
 sys.path.insert(0, os.path.dirname(__file__))
 from utils.common import patch_stale_predictor  # noqa: E402
-from utils.preprocessing import apply_preprocessing  # noqa: E402
-from utils.quantization import DEFAULT_ENGINE, fold_batchnorm_into_next_linear, set_quantized_engine  # noqa: E402
+from utils.preprocessing import apply_preprocessing, rescale_near_zero  # noqa: E402
+from utils.quantization import (DEFAULT_ENGINE, compare_fake_quantized_and_int8, consistent_weight_qconfig,  # noqa: E402
+                                fold_batchnorm_into_next_linear, format_conversion_report, set_quantized_engine, write_conversion_csv)
 from utils.cpu_loading import allow_cpu_loading  # noqa: E402
 
 
@@ -49,8 +50,8 @@ class Logger(object):
         self.terminal.flush()
         self.log.flush()
 
-def load_data(data_dir, modify_test=False, scale_close_to_zero=False, scale_factor=1e6, save_dir=None):
-    """Reads train/test/validation.csv. The modified copies (_modified, _scaled) are only written when `save_dir` is given, into that
+def load_data(data_dir, scale_close_to_zero=False, scale_factor=1e6, save_dir=None):
+    """Reads train/test/validation.csv. The rescaled copies (_scaled) are only written when `save_dir` is given, into that
     folder (a run's own output directory), never into `data_dir`: parallel runs share `data_dir` and would overwrite each other's files."""
     # Load original data
     train_data = pd.read_csv(os.path.join(data_dir, 'train.csv'))
@@ -65,28 +66,18 @@ def load_data(data_dir, modify_test=False, scale_close_to_zero=False, scale_fact
 
     modified_data_suffix = ""
 
-    def modify_dataset(dataset, operation):
-        # Perform operations like modifying or scaling
-        modified_dataset = dataset.copy()
-        original_types = dataset.dtypes
+    def rescale_dataset(dataset):
+        rescaled = dataset.copy()
         # by name, not by position: ID and Label are not features
         feature_columns = [c for c in dataset.columns if c not in ('ID', 'Label')]
-        modified_dataset[feature_columns] = modified_dataset[feature_columns].applymap(operation)
+        rescaled[feature_columns] = rescale_near_zero(rescaled[feature_columns], scale_factor)
         # Ensure the original types are preserved
-        for col, dtype in original_types.items():
-            modified_dataset[col] = modified_dataset[col].astype(dtype)
-        return modified_dataset
-
-    if modify_test:
-        train_data = modify_dataset(train_data, lambda x: 0 if abs(x) < 1e-6 else x)
-        test_data = modify_dataset(test_data, lambda x: 0 if abs(x) < 1e-6 else x)
-        val_data = modify_dataset(val_data, lambda x: 0 if abs(x) < 1e-6 else x)
-        modified_data_suffix += "_modified"
+        for col, dtype in dataset.dtypes.items():
+            rescaled[col] = rescaled[col].astype(dtype)
+        return rescaled
 
     if scale_close_to_zero:
-        train_data = modify_dataset(train_data, lambda x: x * scale_factor if abs(x) < 1e-6 else x)
-        test_data = modify_dataset(test_data, lambda x: x * scale_factor if abs(x) < 1e-6 else x)
-        val_data = modify_dataset(val_data, lambda x: x * scale_factor if abs(x) < 1e-6 else x)
+        train_data, test_data, val_data = (rescale_dataset(data) for data in (train_data, test_data, val_data))
         modified_data_suffix += "_scaled"
 
     # Save modified datasets to new CSV files, only on request and inside the run's own folder
@@ -354,7 +345,6 @@ def main():
     parser.add_argument('--qat', action='store_true', help='Apply Quantization-Aware Training')
     parser.add_argument('--normal', action='store_true', help='Train a normal (non-quantized) model')
     parser.add_argument('--experiment_number', type=int, required=True, help='Experiment number to include in model name')
-    parser.add_argument('--modify_test', action='store_true', help='Modify test dataset by setting values close to 0 to 0')
     parser.add_argument('--scale_close_to_zero', action='store_true', help='Scale values close to 0 by a large factor')
     parser.add_argument('--disable_early_stopping', action='store_true', help='Disable early stopping during training')
     parser.add_argument('--disable_lr_scheduler', action='store_true', help='Disable the learning rate scheduler during training')
@@ -375,6 +365,18 @@ def main():
     parser.add_argument('--keep_batchnorm', action='store_true',
                         help='keep the BatchNorm layers of the AutoGluon network in the FP32 replica, fold them into the next Linear after training and '
                              'start the QAT from those folded weights (needs --normal and --qat)')
+    parser.add_argument('--consistent_weight_quantizer', action='store_true',
+                        help='train the QAT model with a weight fake-quantizer that rounds on the same grid convert() uses (plain FakeQuantize with the '
+                             'observer of --qconfig instead of its fused kernel, whose scale differs by up to 0.39 %% from the one of convert() in PyTorch 2.1; '
+                             'see utils/quantization.py consistent_weight_qconfig), and freeze the observers before convert() so that the INT8 model uses '
+                             'exactly the quantization parameters of the fake-quantized one. Changes the QAT training numerics, so the runs go to their own '
+                             '--output_dir; without it every number is the one of the original protocol (needs --qat)')
+    parser.add_argument('--diagnose_conversion', action='store_true',
+                        help='after the INT8 accuracies, compare the INT8 model with the fake-quantized one stage by stage on the test rows (error of each '
+                             'stage in quantization steps, quantization parameters, weights, logits; utils/quantization.py) and write '
+                             'conversion_diagnostic_exp<N>.csv into --output_dir. It reads the two models and changes nothing already reported (needs --qat)')
+    parser.add_argument('--diagnose_rows', type=int, default=0,
+                        help='rows of the test set that --diagnose_conversion uses (default 0: all of them)')
     parser.add_argument('--save_processed_csv', action='store_true',
                         help='also write the modified/pruned copies of the data (train_scaled.csv, ...) into --output_dir; by default nothing is written')
     parser.add_argument('--scale_factor', type=float, default=1e6, help='Multiplicative factor applied to near-zero feature values when --scale_close_to_zero is set (default: 1e6; see scripts/scale_factor_sweep.py)')
@@ -388,6 +390,10 @@ def main():
         parser.error('--keep_batchnorm needs --normal and --qat together (the QAT starts from the folded FP32 network)')
     if args.keep_batchnorm and args.prune_model:
         parser.error('--keep_batchnorm cannot be combined with --prune_model')
+    if args.diagnose_conversion and not args.qat:
+        parser.error('--diagnose_conversion compares the INT8 model with the fake-quantized one: it needs --qat')
+    if args.consistent_weight_quantizer and not args.qat:
+        parser.error('--consistent_weight_quantizer changes the weight fake-quantizer of the QAT model: it needs --qat')
     engine = set_quantized_engine(args.engine)
 
     # Setup logger
@@ -406,7 +412,6 @@ def main():
     # Load the data
     train_data, test_data, val_data = load_data(
         args.data_dir,
-        args.modify_test,
         args.scale_close_to_zero,
         args.scale_factor,
         save_dir=args.output_dir if args.save_processed_csv else None
@@ -481,6 +486,17 @@ def main():
         qat_model = QATWrapper(qat_model).to(device)
         qat_model.qconfig = torch.quantization.get_default_qat_qconfig(args.qconfig)
         print(f'QAT configuration: {args.qconfig}')
+        if args.consistent_weight_quantizer:
+            consistent = consistent_weight_qconfig(qat_model.qconfig)
+            if consistent is qat_model.qconfig:
+                print(f'Weight fake-quantizer: the default one of {args.qconfig} is not the fused kernel in this PyTorch build, nothing changed '
+                      f'(--consistent_weight_quantizer has no effect)')
+            else:
+                print('Weight fake-quantizer: plain FakeQuantize (scale from the observer, the grid convert() uses) instead of the fused kernel '
+                      '(--consistent_weight_quantizer)')
+            qat_model.qconfig = consistent
+        else:
+            print('Weight fake-quantizer: the default one of the configuration (fused kernel)')
         prepare_qat(qat_model, inplace=True)
 
         print("\nTraining QAT PyTorch Model:")
@@ -518,6 +534,10 @@ def main():
         print('Observers frozen before the fake-quantized evaluation and the conversion for the other engines')
         fake_accuracy = evaluate_model(fake_quantized_model, test_loader, torch.device("cpu"))
         print(f'Accuracy of the QAT model before conversion (fake quantization) on the test dataset: {fake_accuracy * 100:.2f}%')
+        if args.consistent_weight_quantizer:
+            # convert() calls the weight observer once more on the final weights (a moving-average step) unless it is frozen, so the INT8 weights
+            # would be rounded with a scale a hair away from the one the frozen fake-quantized copy above was scored with
+            qat_model.apply(disable_observer)
         qat_model = convert(qat_model)
         save_model(qat_model, args.output_dir, "qat_pytorch_model", args.experiment_number)
 
@@ -534,6 +554,15 @@ def main():
                 other_accuracy = evaluate_model(convert(copy.deepcopy(fake_quantized_model)), test_loader, torch.device("cpu"))
                 print(f'Accuracy of the QAT model (INT8, {engine} engine) on the test dataset: {other_accuracy * 100:.2f}%')
         torch.backends.quantized.engine = default_engine
+
+        if args.diagnose_conversion:
+            # after every reported number, on the two models of this run (the engine is the default one again): nothing below changes them
+            report = compare_fake_quantized_and_int8(fake_quantized_model, qat_model, test_loader, args.diagnose_rows)
+            for line in format_conversion_report(report):
+                print(line)
+            diagnostic_path = os.path.join(args.output_dir, f'conversion_diagnostic_exp{args.experiment_number}.csv')
+            write_conversion_csv(report, diagnostic_path)
+            print(f'Conversion diagnostic written to {diagnostic_path}')
 
         print("Weights after quantization:")
         # Print weights from the first Linear layer

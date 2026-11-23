@@ -22,6 +22,7 @@ from torch.utils.data import DataLoader, TensorDataset
 sys.path.insert(0, os.path.dirname(__file__))
 from autogluon_to_pytorch_qat import evaluate_model_detailed, get_model_architecture  # noqa: E402
 from build_tradeoff_table import try_load_checkpoint  # noqa: E402
+from utils.preprocessing import rescale_near_zero  # noqa: E402
 from utils.quantization import DEFAULT_ENGINE, set_quantized_engine  # noqa: E402
 from utils.experiments import EXPERIMENTS, PAPER_EXPERIMENTS, RESCALES, SELECTS_FEATURES  # noqa: E402
 from utils.cpu_loading import allow_cpu_loading  # noqa: E402
@@ -37,7 +38,7 @@ def load_test_features(data_dir, rescale, selected_features_file, scale_factor):
     labels = LabelEncoder().fit_transform(test['Label'])
     features = test.drop(columns=['ID', 'Label'])
     if rescale:
-        features = features.where(features.abs() >= 1e-6, features * scale_factor)
+        features = rescale_near_zero(features, scale_factor)
     if selected_features_file:
         keep = pd.read_csv(selected_features_file, header=None).iloc[:, 0].tolist()
         features = features.copy()

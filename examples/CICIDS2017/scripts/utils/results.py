@@ -14,7 +14,11 @@ import re
 
 import pandas as pd
 
+from utils.experiments import experiment_number
+from utils.log_parsing import parse_log_file
+
 DEFAULT_MODELS_DIR = 'compressed_models'
+VALIDATION_COLUMNS = ('normal_val_accuracy', 'qat_val_accuracy')
 
 
 def parse_dataset(spec):
@@ -34,6 +38,29 @@ def load_multiseed(root, models_dir, experiment):
         print(f'WARNING: {path} not found, experiment {experiment} skipped')
         return None
     return pd.read_csv(path).sort_values('seed').reset_index(drop=True)
+
+
+def with_validation(frame, root, models_dir, experiment):
+    """`frame` (from load_multiseed) with the best validation accuracy of the FP32 and of the QAT training of every run (normal_val_accuracy,
+    qat_val_accuracy, in %). A CSV written after run_multiseed.py started to store them already has the columns; for an older one they are
+    parsed from the execution logs that sit next to it (execution_log_exp<100000 + 100 * experiment + seed>.txt), so no run is repeated. A
+    missing log, or a log that predates the line, gives NaN (and a warning)."""
+    frame = frame.copy()
+    for column in VALIDATION_COLUMNS:
+        if column not in frame:
+            frame[column] = float('nan')
+    for index, run in frame.iterrows():
+        if not run[list(VALIDATION_COLUMNS)].isna().any():
+            continue
+        path = os.path.join(root, models_dir, f'execution_log_exp{experiment_number(experiment, int(run["seed"]))}.txt')
+        if not os.path.exists(path):
+            print(f'WARNING: {path} not found: no validation accuracy for experiment {experiment}, seed {int(run["seed"])}')
+            continue
+        parsed = parse_log_file(path)
+        for column in VALIDATION_COLUMNS:
+            if pd.isna(run[column]) and parsed[column] is not None:
+                frame.loc[index, column] = parsed[column]
+    return frame
 
 
 def attack_share(root, seed):

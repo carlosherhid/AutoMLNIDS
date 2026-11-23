@@ -33,6 +33,7 @@ from autogluon_to_pytorch_qat import AutoReplicatedNN, get_model_architecture
 sys.path.insert(0, os.path.dirname(__file__))
 from utils.common import patch_stale_predictor  # noqa: E402
 from utils.cpu_loading import allow_cpu_loading  # noqa: E402
+from utils.preprocessing import rescale_near_zero  # noqa: E402
 
 
 def main():
@@ -80,7 +81,7 @@ def main():
     replica_input = X.values
     if args.scale_close_to_zero:
         # same rule as load_data() in autogluon_to_pytorch_qat.py
-        replica_input = np.where(np.abs(replica_input) < 1e-6, replica_input * args.scale_factor, replica_input)
+        replica_input = rescale_near_zero(replica_input, args.scale_factor)
     print('Replica input: ' + (f'near-zero rescaling x{args.scale_factor:g}' if args.scale_close_to_zero else 'original Min-Max (as AutoGluon)'))
 
     with torch.no_grad():
