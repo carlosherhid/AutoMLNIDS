@@ -1,0 +1,17 @@
+# Citation metadata of this repository (https://citation-file-format.github.io/).
+# Anonymized for review. After acceptance, replace the author, add `repository-code`, `date-released`,
+# `version` and a `preferred-citation` entry with the paper.
+cff-version: 1.2.0
+message: "If you use this code, please cite it with these metadata. The datasets have their own citations: see DATASETS.md."
+type: software
+title: "Quantization-Aware Training of AutoML-Optimized Deep Learning Models for Edge Network Intrusion Detection: code and firmware"
+abstract: "Pipeline that rebuilds in PyTorch the neural network selected by AutoGluon for binary network intrusion detection, trains it with quantization-aware training, and exports it as an int8 model for an M5Stack Basic (ESP32)."
+authors:
+  - name: "Anonymous Authors"
+license: MIT
+keywords:
+  - network intrusion detection
+  - quantization-aware training
+  - AutoML
+  - TinyML
+  - ESP32

@@ -11,6 +11,7 @@ accumulation and one float32 requantization multiplier per layer) that runs on a
 [UNSW-NB15](https://research.unsw.edu.au/projects/unsw-nb15-dataset) (with the BatchNorm-folded protocol of
 [`cluster/README.md`](cluster/README.md), because the BatchNorm-free replica of its AutoML network does not train) and TON_IoT (network data).
 The scripts also support [CICIoT2023](https://www.unb.ca/cic/datasets/iotdataset-2023.html) (`examples/CICIoT2023/`); no results for it are included.
+[`DATASETS.md`](DATASETS.md) lists, for each dataset, its source, terms of use, citations, the SHA-256 of the files used and what the pipeline removes.
 
 ## Pipeline
 
@@ -28,6 +29,8 @@ The scripts also support [CICIoT2023](https://www.unb.ca/cic/datasets/iotdataset
 
 ```
 requirements.txt                          software stack of the paper (Python 3.11, AutoGluon 1.6.2, PyTorch 2.4.1)
+DATASETS.md                               source, terms, citation and checksums of the datasets; what the pipeline does with them
+LICENSE, CITATION.cff                     MIT licence of the code; citation metadata (anonymized for review)
 cluster/                                  SLURM job scripts
 examples/CICIDS2017/scripts/              all pipeline and analysis scripts (see examples/CICIDS2017/README.md)
 examples/CICIDS2017/docs/EXPERIMENTS_LOG.md   commands of the experiments of the paper
@@ -91,6 +94,12 @@ network has them), starts the QAT from those folded weights and trains it with t
 Experiments 1-4 and 6-8. The original protocol (BatchNorm-free replica, QAT from random weights, PyTorch's default weight quantizer) is kept for
 `CICIDS2017_improved` and `TON_IoT`, and the main protocol with the default weight quantizer is the reference of the sensitivity analysis of the quantizer.
 The commands are in `examples/CICIDS2017/docs/EXPERIMENTS_LOG.md` and `cluster/README.md`.
+
+## License
+
+The code, documentation and firmware sources are released under the [MIT License](LICENSE). The datasets are not part of this repository and keep the terms of their
+sources, which [`DATASETS.md`](DATASETS.md) summarizes (UNSW-NB15 and TON_IoT: free for academic research, commercial use to be agreed with the authors). The model
+weights in the firmware headers were trained on CICIDS2017 and inherit that situation. If you use the code, see [`CITATION.cff`](CITATION.cff); the datasets have their own citations.
 
 ## On-device evaluation
 
