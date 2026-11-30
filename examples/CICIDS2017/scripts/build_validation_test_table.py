@@ -8,8 +8,9 @@ validation set is the one the test set would pick.
 
 What the numbers are:
   * validation accuracy = the maximum over the epochs of the accuracy on validation.csv (the training restores that epoch), so it is selection-biased
-    upwards by construction; it is NOT an independent estimate. For QAT it is that of the fake-quantized model during the QAT training (observers still
-    updating), not of the converted INT8 model, which has no validation measurement.
+    upwards by construction; it is NOT an independent estimate. For QAT it is that of the fake-quantized model during the QAT training (observers frozen
+    while validating; in logs without the line "Validation with the observers frozen" they kept updating during the validation), not of the converted
+    INT8 model, which has no validation measurement.
   * test accuracy = the one of the execution log (the INT8 one with the engine recorded there, onednn by default).
   * the validation accuracy is read from the multiseed CSV when it has the columns, otherwise parsed from the execution logs next to it (older runs).
 Nothing is trained or selected here; the table only shows both numbers.

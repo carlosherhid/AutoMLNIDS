@@ -1,11 +1,13 @@
 """
 Helpers for the scripts that convert or run INT8 models. This module only needs PyTorch (no AutoGluon), so it can be imported anywhere.
 """
+import contextlib
 import copy
 import csv
 
 import torch
 import torch.nn as nn
+from torch.ao.quantization import FakeQuantizeBase
 
 # The engine that runs every reported INT8 number. The QAT configuration stays 'qnnpack' (uint8 activations, symmetric per-tensor int8 weights),
 # which is the arithmetic the firmware implements (one requantization multiplier per layer); onednn executes it without the 16-bit saturation of
@@ -20,6 +22,25 @@ def set_quantized_engine(name=DEFAULT_ENGINE):
         raise SystemExit(f'quantized engine {name!r} is not available in this PyTorch build (supported: {supported})')
     torch.backends.quantized.engine = name
     return name
+
+
+@contextlib.contextmanager
+def frozen_observers(model):
+    """Freeze, for the duration of the block, the observers of every fake-quantizer of `model`, and give each one its previous state back afterwards.
+
+    The observers of a QAT model keep updating in eval() mode (eval() only changes layers such as Dropout or BatchNorm). Scoring a split with them
+    enabled re-estimates the quantization ranges on that split and leaves the model with those ranges: in the training loop, that made the validation
+    pass change the parameters the next epoch started from and the ones saved with the checkpoint. A model without fake-quantizers (the FP32 one)
+    is not affected."""
+    quantizers = [module for module in model.modules() if isinstance(module, FakeQuantizeBase)]
+    enabled = [quantizer.observer_enabled.clone() for quantizer in quantizers]
+    for quantizer in quantizers:
+        quantizer.disable_observer()
+    try:
+        yield
+    finally:
+        for quantizer, value in zip(quantizers, enabled):
+            quantizer.observer_enabled.copy_(value)
 
 
 def consistent_weight_qconfig(qconfig):

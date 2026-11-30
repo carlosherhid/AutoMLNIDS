@@ -598,6 +598,94 @@ class QuantizationAblationTests(unittest.TestCase):
         self.assertEqual(namespace['logged_accuracies'](folder, 100601), (None, None, None))
 
 
+def functions_of(script, *names, **namespace):
+    """The named functions of a script that imports AutoGluon, compiled from its source without importing it; `namespace` gives them their globals."""
+    tree = ast.parse((SCRIPTS / script).read_text(encoding='utf-8'))
+    nodes = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in names]
+    assert sorted(node.name for node in nodes) == sorted(names), names
+    exec(compile(ast.Module(body=nodes, type_ignores=[]), script, 'exec'), namespace)
+    return [namespace[name] for name in names]
+
+
+class QatValidationTests(unittest.TestCase):
+    """The validation pass of the training loop must leave the QAT model as it is: its observers keep updating in eval() mode unless they are frozen."""
+
+    @staticmethod
+    def build(consistent):
+        import torch
+        import torch.nn as nn
+        from torch.quantization import DeQuantStub, QuantStub, get_default_qat_qconfig, prepare_qat
+        from utils.quantization import consistent_weight_qconfig
+
+        class Wrapper(nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.quant, self.dequant = QuantStub(), DeQuantStub()
+                self.model = nn.Sequential(nn.Linear(6, 16), nn.ReLU(), nn.Linear(16, 2))
+
+            def forward(self, x):
+                return self.dequant(self.model(self.quant(x)))
+
+        torch.manual_seed(0)
+        net = Wrapper()
+        qconfig = get_default_qat_qconfig('qnnpack')
+        net.qconfig = consistent_weight_qconfig(qconfig) if consistent else qconfig
+        prepare_qat(net, inplace=True)
+        net(torch.rand(256, 6))                                          # one training batch: the observers hold the ranges of data in [0, 1]
+        return net
+
+    @staticmethod
+    def loaders():
+        """A training loader with inputs in [0, 1] and a validation loader with a wider range, which an enabled observer cannot miss."""
+        import torch
+        from torch.utils.data import DataLoader, TensorDataset
+        x = torch.rand(1024, 6, generator=torch.Generator().manual_seed(1))
+        y = (x[:, 0] + x[:, 1] > 1.0).long()
+        return DataLoader(TensorDataset(x, y), batch_size=128), DataLoader(TensorDataset(1.5 * x - 0.25, y), batch_size=128)
+
+    def training_functions(self):
+        import copy
+        import torch
+        import torch.nn as nn
+        import torch.optim as optim
+        from utils.quantization import frozen_observers
+        return functions_of('autogluon_to_pytorch_qat.py', 'train_pytorch_model', 'validate_pytorch_model', torch=torch, nn=nn, optim=optim,
+                            copy=copy, tqdm=lambda iterable, **kwargs: iterable, frozen_observers=frozen_observers)
+
+    def test_validating_does_not_change_the_model(self):
+        import torch
+        _, validate = self.training_functions()
+        _, validation = self.loaders()
+        for consistent in (False, True):
+            with self.subTest(consistent_weight_quantizer=consistent):
+                net = self.build(consistent)
+                before = {key: value.clone() for key, value in net.state_dict().items()}
+                validate(net, validation, torch.device('cpu'))
+                after = net.state_dict()
+                self.assertEqual([key for key in before if not torch.equal(before[key], after[key])], [])      # ranges, scales and observer switches
+                net.eval()                                                  # the test can fail: eval() alone lets the same rows move the observers
+                with torch.no_grad():
+                    for inputs, _ in validation:
+                        net(inputs)
+                self.assertTrue(any(not torch.equal(before[key], value) for key, value in net.state_dict().items()))
+
+    def test_the_restored_checkpoint_scores_what_the_training_logged(self):
+        import contextlib
+        import copy
+        import io
+        import re
+        import torch
+        train_loop, validate = self.training_functions()
+        train, validation = self.loaders()
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            net = train_loop(self.build(consistent=True), train, validation, 4, torch.device('cpu'))
+        logged = float(re.search(r'Restored best checkpoint \(val_accuracy=([0-9.]+)\)', output.getvalue()).group(1))
+        probe = copy.deepcopy(net)
+        probe.apply(torch.ao.quantization.disable_observer)
+        self.assertAlmostEqual(validate(probe, validation, torch.device('cpu'))[1], logged, delta=5e-5)
+
+
 class ConsistentRunWiringTests(unittest.TestCase):
     """--consistent-weight-quantizer / --diagnose-conversion through cluster/submit_experiments.sh and run_multiseed.py: the original protocol's
     commands do not change, and a run with the new quantizer cannot be written over the original protocol's folder."""

@@ -21,7 +21,8 @@ sys.path.insert(0, os.path.dirname(__file__))
 from utils.common import patch_stale_predictor  # noqa: E402
 from utils.preprocessing import apply_preprocessing, rescale_near_zero  # noqa: E402
 from utils.quantization import (DEFAULT_ENGINE, compare_fake_quantized_and_int8, consistent_weight_qconfig,  # noqa: E402
-                                fold_batchnorm_into_next_linear, format_conversion_report, set_quantized_engine, write_conversion_csv)
+                                fold_batchnorm_into_next_linear, format_conversion_report, frozen_observers, set_quantized_engine,
+                                write_conversion_csv)
 from utils.cpu_loading import allow_cpu_loading  # noqa: E402
 
 
@@ -244,7 +245,9 @@ def validate_pytorch_model(model, val_loader, device):
     correct = 0
     total = 0
 
-    with torch.no_grad():
+    # eval() does not stop the observers of a QAT model: they are frozen here, so that validating neither changes the model nor scores quantization
+    # parameters other than the ones the checkpoint keeps (an FP32 model has no observers: nothing changes for it)
+    with frozen_observers(model), torch.no_grad():
         for data in val_loader:
             inputs, labels = data
             inputs, labels = inputs.to(device), labels.to(device)
@@ -498,6 +501,8 @@ def main():
         else:
             print('Weight fake-quantizer: the default one of the configuration (fused kernel)')
         prepare_qat(qat_model, inplace=True)
+        # marks the logs of the runs in which the validation pass left the observers alone (earlier ones let it update them)
+        print('Validation with the observers frozen (they only update on the training batches)')
 
         print("\nTraining QAT PyTorch Model:")
         qat_model = train_pytorch_model(qat_model, train_loader, val_loader, args.epochs, device, not args.disable_early_stopping, not args.disable_lr_scheduler)

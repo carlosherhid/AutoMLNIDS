@@ -43,8 +43,9 @@ def parse_log_file(file_path):
         result['normal_size_kb'] = float(normal_match.group(2))
 
     # Best validation accuracy of each training (train_pytorch_model() prints it as a fraction when it restores the best epoch); stored in %.
-    # The FP32 one is that of the normal model; the QAT one is that of the fake-quantized model during the QAT training (observers still updating),
-    # not of the converted INT8 model. Absent in the logs of runs that predate the line.
+    # The FP32 one is that of the normal model; the QAT one is that of the fake-quantized model during the QAT training (observers frozen while
+    # validating; in the logs without the line "Validation with the observers frozen" they kept updating during the validation), not of the converted
+    # INT8 model. Absent in the logs of runs that predate the line.
     validation_pattern = r'Restored best checkpoint \(val_accuracy=([0-9.]+)\)'
     normal_section = content.split('Training QAT PyTorch Model:')[0]
     normal_validation = re.findall(validation_pattern, normal_section)
