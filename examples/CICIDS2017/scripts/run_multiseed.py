@@ -23,7 +23,7 @@ import sys
 import pandas as pd
 
 sys.path.insert(0, os.path.dirname(__file__))
-from utils.experiments import EXPERIMENTS, experiment_flags  # noqa: E402
+from utils.experiments import EXPERIMENTS, existing_run_files, experiment_flags  # noqa: E402
 from utils.experiments import experiment_number as experiment_number_of  # noqa: E402
 from utils.log_parsing import parse_log_file  # noqa: E402
 
@@ -100,6 +100,16 @@ def main():
         parser.error(str(error))
     print(f'Experiment {args.experiment_number_base}: {args.extra_args}')
 
+    # nothing is overwritten, and every seed is checked before the first run starts, so that an experiment is not left half repeated
+    csv_path = os.path.join(args.output_dir, f'multiseed_exp{args.experiment_number_base}_results.csv')
+    existing = [os.path.basename(csv_path)] if os.path.exists(csv_path) else []
+    for seed in args.seeds:
+        existing += existing_run_files(args.output_dir, experiment_number_of(args.experiment_number_base, seed))
+    if existing:
+        shown = ', '.join(existing[:4]) + (f' and {len(existing) - 4} more' if len(existing) > 4 else '')
+        parser.error(f'{args.output_dir} already holds results of experiment {args.experiment_number_base} ({shown}): nothing is overwritten. '
+                     'Use another --output_dir (submit_experiments.sh --run-name), or move those files away.')
+
     os.makedirs(args.output_dir, exist_ok=True)
     script_path = os.path.join(os.path.dirname(__file__), 'autogluon_to_pytorch_qat.py')
     rows = []
@@ -133,7 +143,6 @@ def main():
         rows.append(parsed)
 
     results_df = pd.DataFrame(rows)
-    csv_path = os.path.join(args.output_dir, f'multiseed_exp{args.experiment_number_base}_results.csv')
     results_df.to_csv(csv_path, index=False)
 
     summary = results_df[['normal_test_accuracy', 'qat_test_accuracy', 'qat_size_kb']].agg(['mean', 'std'])

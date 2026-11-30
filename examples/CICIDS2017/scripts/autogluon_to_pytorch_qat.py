@@ -19,6 +19,7 @@ import torch.nn.utils.prune as prune
 
 sys.path.insert(0, os.path.dirname(__file__))
 from utils.common import patch_stale_predictor  # noqa: E402
+from utils.experiments import existing_run_files  # noqa: E402
 from utils.preprocessing import apply_preprocessing, rescale_near_zero  # noqa: E402
 from utils.quantization import (DEFAULT_ENGINE, compare_fake_quantized_and_int8, consistent_weight_qconfig,  # noqa: E402
                                 fold_batchnorm_into_next_linear, format_conversion_report, frozen_observers, set_quantized_engine,
@@ -397,6 +398,10 @@ def main():
         parser.error('--diagnose_conversion compares the INT8 model with the fake-quantized one: it needs --qat')
     if args.consistent_weight_quantizer and not args.qat:
         parser.error('--consistent_weight_quantizer changes the weight fake-quantizer of the QAT model: it needs --qat')
+    existing = existing_run_files(args.output_dir, args.experiment_number)
+    if existing:                                            # before the logger opens the log, which would empty it
+        parser.error(f'{args.output_dir} already holds run {args.experiment_number} ({", ".join(existing)}): nothing is overwritten. '
+                     'Use another --output_dir, or move those files away.')
     engine = set_quantized_engine(args.engine)
 
     # Setup logger

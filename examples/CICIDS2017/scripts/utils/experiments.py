@@ -8,6 +8,7 @@ quantile transform); together with Experiments 3 and 4 they make up the input-pr
 
 A run of experiment N with seed S is stored as `*_exp<100000 + N * 100 + S>.pth` / `execution_log_exp<...>.txt`.
 """
+import os
 
 # number -> (label, description, flags of autogluon_to_pytorch_qat.py). Experiment 5 also needs --important_features_file.
 EXPERIMENTS = {
@@ -58,6 +59,14 @@ def split_experiment_number(number):
     if number >= 100000:
         return (number - 100000) // 100, (number - 100000) % 100
     return number, None
+
+
+def existing_run_files(output_dir, number):
+    """The files of the run `number` (--experiment_number) that `output_dir` already holds, among the ones autogluon_to_pytorch_qat.py writes: a run
+    never starts over them, so that a log, a checkpoint or a diagnostic is not replaced by a repetition."""
+    names = (f'execution_log_exp{number}.txt', f'normal_pytorch_model_exp{number}.pth', f'qat_pytorch_model_exp{number}.pth',
+             f'conversion_diagnostic_exp{number}.csv')
+    return [name for name in names if os.path.exists(os.path.join(output_dir, name))]
 
 
 def experiment_flags(base, important_features_file=None):

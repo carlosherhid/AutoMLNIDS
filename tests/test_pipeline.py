@@ -5,6 +5,7 @@ their guard, and the consistency of the experiment definitions. They use small s
     python -m unittest discover -s tests -v
 """
 import ast
+import importlib.util
 import itertools
 import json
 import os
@@ -873,6 +874,51 @@ class ValidationAndRescalingTests(unittest.TestCase):
         self.assertNotIn('modify_test', (SCRIPTS / 'autogluon_to_pytorch_qat.py').read_text(encoding='utf-8'))
         for name in ('load_model_from_predictor', 'deep_get_size', 'CDataJSONEncoder'):
             self.assertNotIn(name, (SCRIPTS / 'utils' / 'common.py').read_text(encoding='utf-8'))
+
+
+class NothingIsOverwrittenTests(unittest.TestCase):
+    """A repetition into a folder that already holds a run stops before writing anything (autogluon_to_pytorch_qat.py and run_multiseed.py)."""
+
+    def setUp(self):
+        self.folder = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.folder, ignore_errors=True)
+
+    def write(self, name, text='kept'):
+        with open(os.path.join(self.folder, name), 'w', encoding='utf-8') as handle:
+            handle.write(text)
+
+    def contents(self):
+        return {name: (pathlib.Path(self.folder) / name).read_text(encoding='utf-8') for name in sorted(os.listdir(self.folder))}
+
+    def test_the_files_of_a_run_are_found_by_its_number(self):
+        from utils.experiments import existing_run_files
+        self.assertEqual(existing_run_files(self.folder, 100300), [])
+        self.assertEqual(existing_run_files(os.path.join(self.folder, 'missing'), 100300), [])
+        for name in ('qat_pytorch_model_exp100300.pth', 'execution_log_exp100300.txt', 'execution_log_exp100301.txt', 'execution_log_exp1003000.txt'):
+            self.write(name)
+        self.assertEqual(existing_run_files(self.folder, 100300), ['execution_log_exp100300.txt', 'qat_pytorch_model_exp100300.pth'])
+        self.assertEqual(existing_run_files(self.folder, 100302), [])
+
+    @unittest.skipUnless(importlib.util.find_spec('autogluon'), 'the training script imports AutoGluon')
+    def test_the_training_script_does_not_empty_an_existing_log(self):
+        self.write('execution_log_exp100300.txt', 'the log of the first run')
+        result = run([sys.executable, SCRIPTS / 'autogluon_to_pytorch_qat.py', '--predictor_path', 'nowhere', '--data_dir', 'nowhere',
+                      '--output_dir', self.folder, '--experiment_number', '100300', '--normal'])
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('nothing is overwritten', result.stderr)
+        self.assertEqual(self.contents(), {'execution_log_exp100300.txt': 'the log of the first run'})
+
+    def test_run_multiseed_checks_every_seed_and_the_results_table_before_starting(self):
+        for existing in ('normal_pytorch_model_exp100303.pth', 'multiseed_exp3_results.csv'):         # the last seed, and the table of the experiment
+            with self.subTest(existing=existing):
+                self.write(existing)
+                result = run([sys.executable, SCRIPTS / 'run_multiseed.py', '--experiment', '3', '--predictor_path', 'nowhere', '--data_dir', 'nowhere',
+                              '--output_dir', self.folder, '--seeds', '0', '1', '2', '3'])
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('nothing is overwritten', result.stderr)
+                self.assertNotIn('=== Seed', result.stdout)                                          # no run was started
+                self.assertEqual(self.contents(), {existing: 'kept'})
+                os.remove(os.path.join(self.folder, existing))
 
 
 class DefinitionTests(unittest.TestCase):
