@@ -11,7 +11,8 @@ probability difference.
 The replica is a network of the same topology trained separately in PyTorch, so this measures how
 closely two independently trained models agree, not an exact equivalence. The AutoGluon model is
 always given the original input; the replica must be given the input it was trained on: nothing for
-Experiments 1-3 (Min-Max, like AutoGluon), --scale_close_to_zero for Experiment 4. After the
+Experiments 1-3 (the Min-Max data; AutoGluon's network applies its own preprocessing on top of it, so the two models do not see the same input),
+--scale_close_to_zero for Experiment 4. After the
 run, the replica accuracy printed below must equal the accuracy of the log of its experiment.
 
 Usage:
@@ -82,7 +83,7 @@ def main():
     if args.scale_close_to_zero:
         # same rule as load_data() in autogluon_to_pytorch_qat.py
         replica_input = rescale_near_zero(replica_input, args.scale_factor)
-    print('Replica input: ' + (f'near-zero rescaling x{args.scale_factor:g}' if args.scale_close_to_zero else 'original Min-Max (as AutoGluon)'))
+    print('Replica input: ' + (f'near-zero rescaling x{args.scale_factor:g}' if args.scale_close_to_zero else 'original Min-Max (AutoGluon applies its own preprocessing on top of it)'))
 
     with torch.no_grad():
         logits = torch_model(torch.tensor(replica_input, dtype=torch.float32))

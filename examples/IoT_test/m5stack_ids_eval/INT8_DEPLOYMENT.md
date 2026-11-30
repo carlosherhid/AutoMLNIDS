@@ -1,5 +1,8 @@
 # INT8 (QAT) deployment on the M5Stack Basic
 
+> The figures of this page were measured with a network trained on the original CICIDS2017 (61 inputs) with an earlier version of the data pipeline; they are not results of
+> the three-dataset study of the main README. No model weights are distributed: the header that this exporter writes is not in the repository, and the sketches stop at compile time with a message until it exists.
+
 The original firmware (`arduino_m5_ids_normal_exp6`) runs the **FP32** model (float32 weights, float
 arithmetic). `arduino_m5_ids_int8` runs the **QAT-converted** model with integer arithmetic.
 
@@ -16,7 +19,7 @@ The checkpoint does not record its activation function and the firmware implemen
 network is: `--architecture_json <automl_model_summary.json>` (written by `describe_automl_model.py`) checks that the network has no layer the
 firmware lacks (the AutoML search can choose Tanh) and that its Linear layers are those of the checkpoint (the width of the first layer's input is
 not compared: the AutoGluon network can take more inputs than the data has columns); `--assume_relu` skips the check for a network known to use ReLU
-(the checkpoint included in this folder is one). `export_mlp_to_header.py`, for the FP32 firmware, takes the same two options. The firmware also
+(the checkpoint of the measurements below is one; it is not distributed). `export_mlp_to_header.py`, for the FP32 firmware, takes the same two options. The firmware also
 limits the network to 64 inputs and 128 neurons per layer (`MAX_INPUTS`, `MAX_NEURONS`); the exporters do not check it.
 
 Before flashing, the script checks that the exact integer arithmetic of the firmware reproduces PyTorch's
@@ -33,13 +36,13 @@ The integer emulation and PyTorch disagree on 3 of 166,967 rows. The differences
 it in float, while the firmware stores it as an int32 rounded to the accumulator scale, so a few rows can differ by one output step; the effect
 grows with the depth of the network.
 
-Note: these figures belong to the checkpoint included in this folder (CICIDS2017, 61 inputs), which was trained with an earlier version of the data
-pipeline. The exporter, the firmware and the checks do not depend on the dataset: with another checkpoint, `export_qat_int8.py --check_csv` prints
+Note: these figures belong to the checkpoint of the paper's board measurements (original CICIDS2017, 61 inputs), which was trained with an earlier version of the data
+pipeline and is not distributed. The exporter, the firmware and the checks do not depend on the dataset: with another checkpoint, `export_qat_int8.py --check_csv` prints
 its own figures.
 
 ## Run it
 
-1. Copy `arduino_m5_ids_int8/` (sketch + header) next to `arduino_m5_ids_normal_exp6/`.
+1. Export the header (`export_qat_int8.py`, above) into `arduino_m5_ids_int8/`, and copy that folder (sketch + header) next to `arduino_m5_ids_normal_exp6/`.
 2. Open `arduino_m5_ids_int8/arduino_m5_ids_int8.ino` in the Arduino IDE (same board and settings as the FP32
    sketch), compile and upload. Keep the lines that report program storage and global variables.
 3. With the board connected, from the `m5stack_ids_eval` folder:

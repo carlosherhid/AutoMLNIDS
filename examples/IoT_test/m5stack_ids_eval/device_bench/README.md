@@ -11,7 +11,7 @@ rescaling on the board**, and optionally the **five seeds** and the **energy per
 |---|---|
 | `bench_common.h` | shared firmware code: serial protocol, on-board rescaling, `BENCH` stream, heap/stack report |
 | `arduino_m5_ids_int8_bench/`, `arduino_m5_ids_fp32_bench/` | the two sketches (same arithmetic as the validated ones) |
-| `make_bench_samples.py` | writes `bench_samples.h` and copies the headers into the two sketch folders |
+| `make_bench_samples.py` | writes `bench_samples.h` and copies the model headers (exported beforehand: none is distributed) into the two sketch folders |
 | `reference_predictions.py` | FP32 (PyTorch) and INT8 (integer emulation) reference predictions on the full test set |
 | `run_device_eval.py` | `eval` (rows over the serial port) and `bench` (self-paced stream) |
 | `analyze_device_run.py` | metrics, latency distribution, drift and agreement with the reference of one run |
@@ -21,7 +21,7 @@ The firmware receives the **raw Min-Max** rows (`data/test_device.csv`) and appl
 ## Steps (run from `m5stack_ids_eval/`)
 
 1. `python device_bench/make_bench_samples.py` and `python device_bench/reference_predictions.py`
-   (with the checkpoint included in this folder, the second one must print 99.53 / 99.75 / 0.70 for FP32 and 99.26 / 99.23 / 0.71 for INT8; with
+   (with the checkpoint of the paper's board measurements, which is not distributed, the second one printed 99.53 / 99.75 / 0.70 for FP32 and 99.26 / 99.23 / 0.71 for INT8; with
    another checkpoint the reference values are those it prints, see the note of `INT8_DEPLOYMENT.md`).
 2. Open `device_bench/arduino_m5_ids_int8_bench/arduino_m5_ids_int8_bench.ino` in the Arduino IDE (same board settings
    as before), upload, and note the "program storage" and "global variables" lines of the compilation (they include

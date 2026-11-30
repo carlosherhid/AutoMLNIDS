@@ -12,9 +12,8 @@ summary is not legal advice. Items marked *(not on the page)* were not found the
 | TON_IoT, network data (`TON_IoT`) | [UNSW Canberra](https://research.unsw.edu.au/projects/toniot-datasets) | `train_test_network.csv` | 211,043 | free for academic research; commercial use after asking the author |
 | CICIoT2023 (`CICIoT2023`; supported, **no results included**) | [CIC IoT Dataset 2023](https://www.unb.ca/cic/datasets/iotdataset-2023.html) | none used for the paper | - | no licence on the page *(not on the page)* |
 
-The MIT licence of this repository covers the code only. It does not change the terms above. The firmware headers in `examples/IoT_test/m5stack_ids_eval/`
-(`exp6_*_model.h`) hold the weights of a network trained on CICIDS2017 (61 inputs, an earlier version of the pipeline; see `INT8_DEPLOYMENT.md` there), so
-they are derived from data whose source offers it to researchers.
+The MIT licence of this repository covers the code only. It does not change the terms above. No trained model weights are distributed: the firmware headers that
+hold them (`exp6_*_model.h` in `examples/IoT_test/m5stack_ids_eval/`) are generated from a checkpoint and are not versioned.
 
 ## What the pipeline does with every dataset
 

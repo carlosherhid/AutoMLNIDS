@@ -3,6 +3,9 @@
 // defined in bench_common.h (see arduino_m5_ids_int8_bench.ino for the description).
 
 #include "bench_common.h"
+#if !__has_include("exp6_normal_model.h")
+#error "exp6_normal_model.h is not in the repository (it holds trained weights). Generate it with export_mlp_to_header.py and device_bench/make_bench_samples.py, see INT8_DEPLOYMENT.md."
+#endif
 #include "exp6_normal_model.h"
 
 #define MAX_NEURONS 128

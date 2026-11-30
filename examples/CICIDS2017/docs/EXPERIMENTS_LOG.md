@@ -59,7 +59,8 @@ All commands are run from `examples/CICIDS2017/`. `<data>` is the folder of one 
 ## 1. Data splits
 
 ```bash
-python scripts/dataset_creator.py --directory <data>/original --seeds 0,1,2,3,4 --cpus 8 --keep-attack-type
+python scripts/dataset_creator.py --directory <data>/original --seeds 0,1,2,3,4 --cpus 8 --keep-attack-type \
+  --file-order "<files in the order of the table below>"   # UNSW_NB15 and CICIDS2017_improved; omit it for TON_IoT (one file)
 ```
 
 Writes `<data>/balanced_binary/split_<seed>/{train,validation,test,finetune}.csv` for each seed (and
@@ -97,6 +98,8 @@ python scripts/automl_model_search.py search --directory <data>/balanced_binary/
 
 The predictor is trained on `split_0` (`split_0/automl_search`); the other seeds reuse its architecture, and the accuracy of
 the AutoGluon model itself is evaluated only on `split_0`.
+
+AutoGluon receives the same Min-Max-scaled files as the replica, but its neural network (`NN_TORCH`) applies its own preprocessing before the first layer: a StandardScaler on the continuous features and a QuantileTransformer on those whose absolute skewness exceeds `proc.skew_threshold` (set to 100 in `automl_model_search.py`). This was read in the source of AutoGluon 0.8.2; the 1.6.2 of the cluster has not been checked. The replica of Experiments 1-3 sees only the Min-Max values, so the two do not see the same input, and a lower accuracy of the replica cannot be attributed to the architecture alone. The replica with AutoGluon's preprocessing has not been tried.
 
 ## 3. Feature selection (input of Experiment 5)
 
@@ -157,7 +160,7 @@ python scripts/run_analyses.py --data_root <data>/balanced_binary --stages sweep
 | stage | analysis | script |
 |---|---|---|
 | `ptq` | static post-training quantization of the FP32 model of each seed, for the experiments of `--ptq_experiments` (default Experiment 1; `--ptq_experiments 3 4 6 7 8` quantizes each one with the input transformation it was trained with) | `post_training_quantization.py` |
-| `equivalence` | prediction agreement between the AutoGluon model and the FP32 replica of Experiment 3 (the same Min-Max input), seed 0 | `verify_functional_equivalence.py` |
+| `equivalence` | prediction agreement between the AutoGluon model and the FP32 replica of Experiment 3 (the replica receives the Min-Max data; AutoGluon's network applies its own preprocessing on top of it, see Section 2), seed 0 | `verify_functional_equivalence.py` |
 | `noise` | Experiment 4, seed 0, under Gaussian input noise | `robustness_noise_eval.py` |
 | `resolution` | resolution that survives 8-bit input quantization, per input representation | `input_resolution_diagnostic.py` |
 | `tradeoff` | size and single-thread latency of the seed-0 model of Experiments 1-5 | `build_tradeoff_table.py` |

@@ -114,7 +114,10 @@ Both jobs must finish without a Python traceback in their `.err` file. Run it on
 # Splits: one balanced train/validation/test/finetune split per seed, written to ../balanced_binary/split_<seed>/
 sbatch --job-name=unsw-split --cpus-per-task=2 --mem=8G code/cluster/run_python.sbatch \
   code/examples/CICIDS2017/scripts/dataset_creator.py \
-  --directory ~/automl_nids/data/UNSW_NB15/original --seeds 0,1,2,3,4 --cpus 2 --keep-attack-type
+  --directory ~/automl_nids/data/UNSW_NB15/original --seeds 0,1,2,3,4 --cpus 2 --keep-attack-type \
+  --file-order "UNSW_NB15_training-set.csv,UNSW_NB15_testing-set.csv"
+# --file-order reproduces the reading order of the runs reported (the order decides the rows, and with them the splits of a seed); see
+# examples/CICIDS2017/docs/EXPERIMENTS_LOG.md, Section 1, for the order of every dataset. Without it the order is alphabetical.
 
 # AutoML search on split_0 (GPU; the budget of the paper is in the script, see run_automl.sbatch):
 sbatch --job-name=unsw-automl code/cluster/run_automl.sbatch ~/automl_nids/data/UNSW_NB15/balanced_binary/split_0

@@ -15,6 +15,9 @@
 #include <M5Unified.h>
 #include <math.h>
 #include <stdint.h>
+#if !__has_include("exp6_qat_int8_model.h")
+#error "exp6_qat_int8_model.h is not in the repository (it holds trained weights). Generate it with export_qat_int8.py, see INT8_DEPLOYMENT.md."
+#endif
 #include "exp6_qat_int8_model.h"
 
 #define MAX_NEURONS 128

@@ -31,6 +31,12 @@ def main():
     parser.add_argument('--n', type=int, default=100, help='samples stored in flash for the BENCH command')
     args = parser.parse_args()
 
+    model_headers = [ROOT / 'arduino_m5_ids_int8' / 'exp6_qat_int8_model.h', ROOT / 'arduino_m5_ids_normal_exp6' / 'exp6_normal_model.h']
+    missing = [str(h) for h in model_headers if not h.exists()]
+    if missing:
+        raise SystemExit('Model header(s) not found: ' + ', '.join(missing) + '. No trained weights are distributed: export them first with export_qat_int8.py and '
+                         'export_mlp_to_header.py (see INT8_DEPLOYMENT.md).')
+
     df = pd.read_csv(args.data, header=None, nrows=args.n)
     x = df.iloc[:, :-1].values.astype(np.float32)
     y = df.iloc[:, -1].values.astype(int)

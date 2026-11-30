@@ -79,7 +79,7 @@ definitions are in `examples/CICIDS2017/scripts/utils/experiments.py`):
 | 2 | early stopping enabled |
 | 3 | LR scheduling enabled |
 | 4 | near-zero feature scaling (x1e6) |
-| 5 | Exp. 4 + feature selection (run for reproducibility; not reported in the paper) |
+| 5 | Exp. 4 + feature selection. Retired from the study by the authors' decision on 2026-11-16, not prompted by any finding; it was run on the three datasets and is not reported |
 | 6, 7, 8 | Exp. 3 with standardization, logarithmic Min-Max or a quantile transform of the input instead of the near-zero rescaling (input-representation comparison) |
 
 Each experiment is repeated over 5 seeds, seed *i* on its own data split `split_<i>`. A run of experiment *N* with
@@ -99,9 +99,15 @@ The commands are in `examples/CICIDS2017/docs/EXPERIMENTS_LOG.md` and `cluster/R
 
 The code, documentation and firmware sources are released under the [MIT License](LICENSE). The datasets are not part of this repository and keep the terms of their
 sources, which [`DATASETS.md`](DATASETS.md) summarizes (UNSW-NB15 and TON_IoT: free for academic research, commercial use to be agreed with the authors). The model
-weights in the firmware headers were trained on CICIDS2017 and inherit that situation. If you use the code, see [`CITATION.cff`](CITATION.cff); the datasets have their own citations.
+No trained model weights are distributed: the firmware headers that hold them are generated from a checkpoint (see `INT8_DEPLOYMENT.md`). If you use the code, see [`CITATION.cff`](CITATION.cff); the datasets have their own citations.
 
 ## On-device evaluation
+
+> **Status of this part.** The board measurements described in `INT8_DEPLOYMENT.md` and `device_bench/README.md` were made with a network trained on the original
+> CICIDS2017 (61 inputs) with an earlier version of the pipeline. They are not results of the three-dataset study above, and no model weights are
+> distributed. The firmware runs ReLU networks only, with at most 64 inputs and 128 neurons per layer (and, for the FP32 sketch, 12 Linear layers). The AutoML
+> networks of the study are: UNSW-NB15 (ReLU, 39 input columns, 22 Linear layers once the BatchNorm is folded) and TON_IoT (ReLU, 14 input columns, 12 Linear layers), which fit the
+> limits of the INT8 firmware, and CICIDS2017 (tanh, more than 64 inputs), which does not. No board measurement exists yet for any of them.
 
 `examples/IoT_test/m5stack_ids_eval/INT8_DEPLOYMENT.md` describes how a QAT checkpoint is exported to int8 weights
 and requantization multipliers, checked bit by bit against an integer emulation, and flashed.
@@ -110,6 +116,6 @@ the board (accuracy, latency distribution, memory, throughput).
 
 The host-side scripts read the Experiment 4 checkpoints under the names `normal_pytorch_model_exp6.pth` and
 `qat_pytorch_model_exp6.pth` (historical names: copy the seed-0 pair, `*_exp100400.pth`, to
-`examples/IoT_test/m5stack_ids_eval/` with those names). The exported firmware headers (`exp6_qat_int8_model.h`,
-`exp6_normal_model.h`) are included, so the validated sketches compile without retraining;
-`device_bench/make_bench_samples.py` generates `bench_samples.h` for the benchmark sketches.
+`examples/IoT_test/m5stack_ids_eval/` with those names). The firmware headers (`exp6_qat_int8_model.h`, `exp6_normal_model.h`) are **not** included because they hold
+trained weights: `export_qat_int8.py` and `export_mlp_to_header.py` write them into the sketch folders, and a sketch stops at compile time with a message if its header is missing.
+`device_bench/make_bench_samples.py` generates `bench_samples.h` for the benchmark sketches (it needs the two headers first).

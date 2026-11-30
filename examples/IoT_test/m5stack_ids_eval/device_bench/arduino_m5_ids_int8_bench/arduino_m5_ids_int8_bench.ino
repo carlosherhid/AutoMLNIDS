@@ -11,6 +11,9 @@
 //   output: argmax over the uint8 codes of the last layer
 
 #include "bench_common.h"
+#if !__has_include("exp6_qat_int8_model.h")
+#error "exp6_qat_int8_model.h is not in the repository (it holds trained weights). Generate it with export_qat_int8.py and device_bench/make_bench_samples.py, see INT8_DEPLOYMENT.md."
+#endif
 #include "exp6_qat_int8_model.h"
 
 #define MAX_NEURONS 128

@@ -1,4 +1,7 @@
 #include <M5Unified.h>
+#if !__has_include("exp6_normal_model.h")
+#error "exp6_normal_model.h is not in the repository (it holds trained weights). Generate it with export_mlp_to_header.py, see INT8_DEPLOYMENT.md."
+#endif
 #include "exp6_normal_model.h"
 
 #define MAX_NEURONS 128

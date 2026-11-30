@@ -6,7 +6,7 @@ multi-seed runs (seed i is evaluated on split_i). Run it after Experiments 1-5 h
                --ptq_experiments (default: Experiment 1). Each one is quantized with the input transformation it was trained with
                (rescaling of Experiment 4, standardization / log / quantile of Experiments 6-8), so PTQ and QAT are compared on the same data
   equivalence  prediction agreement between the AutoGluon model and the FP32 replica of --equivalence_experiment (default Experiment 3,
-               which has the same Min-Max input as the AutoGluon model), seed 0, on split_0
+               whose input is Min-Max only: AutoGluon applies its own preprocessing on top of it, so the two do not see the same input), seed 0, on split_0
   noise        accuracy of the Experiment 4 FP32 and QAT models, seed 0, under Gaussian input noise (robustness_noise_eval.py)
   resolution   share of each feature's resolution that survives 8-bit input quantization, on split_0
   tradeoff     size and latency of the model of Experiments 1-5, seed 0, one thread (build_tradeoff_table.py)
