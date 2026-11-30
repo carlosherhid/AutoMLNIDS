@@ -42,10 +42,10 @@ of the logits; it writes `conversion_diagnostic_exp<N>.csv` into `--output_dir`.
 quantizer of PyTorch 2.1 derives a symmetric int8 scale as max(max/127, |min|/128) while `convert()` uses max(|min|, max)/127.5 (measured on the CPU with PyTorch
 2.1, and on a GPU node of the cluster with PyTorch 2.4.1: in every Linear layer of the runs checked, the ratio of the fake-quantized scale to the INT8 one was
 0.99609-0.99610 or 1.00391-1.00394). The option changes the QAT numerics, so give it its own `--output_dir`; without it every number is that of
-the original protocol. With Experiment 7 of CICIDS2017 (BatchNorm folded, seeds 0 and 3) the INT8 accuracy went from 94.07 % and 55.63 % to 99.62 % and 99.64 %,
-equal to the fake-quantized accuracy, and the local error of the first Linear from 6.3 and 7.2 quantization steps to 0.000; with Experiment 6 of TON_IoT and
-Experiment 4 of UNSW-NB15 (five seeds each) the gap between the fake-quantized and the INT8 accuracy went to 0.00 points while the INT8 accuracy did not change
-beyond the seed-to-seed noise. `quantization_ablation.py` (evaluation only; written and unit-tested on synthetic data, **not yet run on real results**) measures, on
+the original protocol. In checks made before the validation fix of Section 4 and not repeated since, with Experiment 7 of CICIDS2017 (BatchNorm folded, seeds 0
+and 3) the INT8 accuracy went from 94.07 % and 55.63 % to 99.62 % and 99.64 %, equal to the fake-quantized accuracy, and the local error of the first Linear from 6.3
+and 7.2 quantization steps to 0.000; with Experiment 6 of TON_IoT and Experiment 4 of UNSW-NB15 (five seeds each) the gap between the fake-quantized and the INT8
+accuracy went to 0.00 points while the INT8 accuracy did not change beyond the seed-to-seed noise. `quantization_ablation.py` (evaluation only; written and unit-tested on synthetic data, **not yet run on real results**) measures, on
 the FP32 checkpoint of each run, the accuracy with only the input rounded to the uint8 grid of its QAT model, only the weights rounded to the int8 grid, both, and the
 real post-training INT8 model.
 
@@ -140,6 +140,21 @@ bash code/cluster/submit_experiments.sh <DATASET> --keep-batchnorm --consistent-
 default weight quantizer of PyTorch), kept for `CICIDS2017_improved` and `TON_IoT`; with `--keep_batchnorm` only, they are the same protocol as the main one with the default
 weight quantizer, the arm of the sensitivity analysis of the quantizer (`compressed_models_bnfold` by default; `compressed_models_qatfp32` with `--run-name qatfp32`, as
 used for `CICIDS2017_improved` and `TON_IoT`).
+
+**Validation during the QAT.** The observers of the QAT model are disabled while the validation split is scored and restored afterwards (`frozen_observers` in
+[`scripts/utils/quantization.py`](../scripts/utils/quantization.py)), so that they update only on the training batches; a log of a run with this behaviour says
+`Validation with the observers frozen`. Before this fix the validation batches updated the observers too (they keep updating in `eval()` mode): this changed the
+quantization ranges the next epoch started from and the ones saved with the checkpoint, so it affected the training itself, not only the choice of the epoch. The
+results of the main protocol come from runs with the fix (to keep them apart from the earlier ones they were written with `--run-name consistent_frozenval`, folder
+`compressed_models_consistent_frozenval`). The other arms (original protocol, sensitivity analysis of the weight quantizer) were run before it and have not been
+repeated, so they are not compared with the main protocol. The training script and `run_multiseed.py` refuse to write into a folder that already holds the logs or
+checkpoints of the same run.
+
+**Design limitations of the quantization-aware fine-tuning** (kept as they are, none of them tuned):
+
+* It uses the same optimizer and initial learning rate as the FP32 training (Adam, 1e-3); no smaller fine-tuning rate was tried.
+* Linear and activation layers are not fused: each linear output is quantized before the activation.
+* The observers stay enabled during the whole quantization-aware training; they are frozen only while validating, testing and converting.
 
 A single run (one seed, one split) is `scripts/autogluon_to_pytorch_qat.py` with the flags of the table, `--data_dir
 <data>/balanced_binary/split_<S>`, `--seed <S>` and `--experiment_number <run>`.
