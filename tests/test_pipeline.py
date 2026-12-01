@@ -909,6 +909,14 @@ class NothingIsOverwrittenTests(unittest.TestCase):
         self.assertIn('nothing is overwritten', result.stderr)
         self.assertEqual(self.contents(), {'execution_log_exp100300.txt': 'the log of the first run'})
 
+    def test_ptq_does_not_replace_a_saved_model(self):
+        self.write('ptq_pytorch_model_exp200300.pth', 'the model of the first run')
+        result = run([sys.executable, SCRIPTS / 'post_training_quantization.py', '--predictor_path', 'nowhere', '--data_dir', 'nowhere',
+                      '--output_dir', self.folder, '--experiment_number', '200300'])
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('nothing is overwritten', result.stderr)
+        self.assertEqual(self.contents(), {'ptq_pytorch_model_exp200300.pth': 'the model of the first run'})
+
     def test_run_multiseed_checks_every_seed_and_the_results_table_before_starting(self):
         for existing in ('normal_pytorch_model_exp100303.pth', 'multiseed_exp3_results.csv'):         # the last seed, and the table of the experiment
             with self.subTest(existing=existing):

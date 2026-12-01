@@ -29,8 +29,8 @@ from autogluon.tabular import TabularPredictor
 # Reuse everything from the main QAT script instead of duplicating it - safe to
 # import since its own execution is guarded by `if __name__ == "__main__"`.
 from autogluon_to_pytorch_qat import (
-    AutoReplicatedNN, QATWrapper, create_dataloaders, evaluate_model,
-    get_model_architecture, load_data, print_size_of_model, set_all_seeds,
+    AutoReplicatedNN, QATWrapper, create_dataloaders, evaluate_model, evaluate_model_detailed,
+    get_model_architecture, load_data, print_detailed_metrics, print_size_of_model, set_all_seeds,
     train_pytorch_model,
 )
 from utils.quantization import DEFAULT_ENGINE, set_quantized_engine
@@ -68,6 +68,9 @@ def main():
                          help='Path to an already-trained FP32 state_dict (from autogluon_to_pytorch_qat.py '
                               '--normal) to reuse instead of retraining')
     args = parser.parse_args()
+    model_path = os.path.join(args.output_dir, f'ptq_pytorch_model_exp{args.experiment_number}.pth')
+    if os.path.exists(model_path):
+        parser.error(f'{model_path} already exists: nothing is overwritten. Use another --output_dir, or move that file away.')
 
     set_all_seeds(args.seed)
     print(f'Quantized engine: {set_quantized_engine(args.engine)}')
@@ -101,6 +104,7 @@ def main():
     fp32_accuracy = evaluate_model(fp32_model, test_loader, device)
     print(f'FP32 model accuracy: {fp32_accuracy * 100:.2f}%')
     print_size_of_model(fp32_model)
+    print_detailed_metrics('FP32', evaluate_model_detailed(fp32_model, test_loader, device))
 
     # --- Post-training static quantization ---
     ptq_model = QATWrapper(fp32_model)
@@ -116,8 +120,8 @@ def main():
     ptq_accuracy = evaluate_model(ptq_model, test_loader, device)
     print(f'\nPost-Training Quantized (INT8) model accuracy: {ptq_accuracy * 100:.2f}%')
     print_size_of_model(ptq_model)
+    print_detailed_metrics('PTQ', evaluate_model_detailed(ptq_model, test_loader, device))
 
-    model_path = os.path.join(args.output_dir, f'ptq_pytorch_model_exp{args.experiment_number}.pth')
     torch.save(ptq_model.state_dict(), model_path)
     print(f'Saved PTQ model to {model_path}')
 
