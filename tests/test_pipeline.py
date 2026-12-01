@@ -1097,6 +1097,51 @@ class HistogramObserverTests(unittest.TestCase):
             self.assertTrue(torch.equal(rebuilt(rows), int8(rows)))
 
 
+class PercentileClippingTests(unittest.TestCase):
+    """--preprocess pclip99: one scale per feature taken from the training split only, values above it clipped to 1."""
+
+    @staticmethod
+    def frames():
+        rng = np.random.default_rng(0)
+        parts = []
+        for rows, top in ((2000, 1.0), (500, 3.0)):          # the second part reaches further than the training one
+            frame = pd.DataFrame({'ID': range(rows), 'heavy': top * rng.lognormal(0, 2, rows) / 100,
+                                  'sparse': np.where(rng.random(rows) < 0.995, 0.0, 0.7), 'Label': rng.integers(0, 2, rows)})
+            frame['heavy'] = frame['heavy'].clip(0, 1)
+            parts.append(frame)
+        return parts
+
+    def test_the_scale_is_the_training_percentile(self):
+        from utils.preprocessing import apply_preprocessing
+        train, other = self.frames()
+        original = train.copy()
+        out_train, out_test, out_validation = apply_preprocessing(train, other, other, 'pclip99')
+        top = np.percentile(train['heavy'], 99.0)
+        self.assertLess(top, 1.0)
+        np.testing.assert_allclose(out_train['heavy'], np.minimum(train['heavy'] / top, 1.0))
+        np.testing.assert_allclose(out_test['heavy'], np.minimum(other['heavy'] / top, 1.0))          # not the percentile of these rows
+        np.testing.assert_allclose(out_validation['heavy'], out_test['heavy'])
+        self.assertEqual(out_test['heavy'].max(), 1.0)
+        np.testing.assert_allclose(out_train['sparse'], train['sparse'])                              # its 99th percentile is 0: left as it is
+        pd.testing.assert_frame_equal(out_train[['ID', 'Label']], train[['ID', 'Label']])
+        pd.testing.assert_frame_equal(train, original)                                                # the input frames are not modified
+
+    def test_the_per_family_script_uses_the_training_statistics(self):
+        from utils.preprocessing import apply_preprocessing, rescale_near_zero
+        train, other = self.frames()
+        folder = tempfile.mkdtemp()
+        train.to_csv(os.path.join(folder, 'train.csv'), index=False)
+        other.to_csv(os.path.join(folder, 'test.csv'), index=False)
+        pd.DataFrame({'ID': other['ID'], 'AttackType': np.where(other['Label'] == 1, 'DoS', 'Normal')}).to_csv(
+            os.path.join(folder, 'test_attack_types.csv'), index=False)
+        load, = functions_of('per_family_recall.py', 'load_test_inputs', os=os, np=np, pd=pd, sys=sys, FEATURE_EXCLUDED=('ID', 'Label'),
+                             rescale_near_zero=rescale_near_zero, apply_preprocessing=apply_preprocessing)
+        recipe = {'rescale': False, 'preprocess': 'pclip99', 'select': False}
+        features, _, _ = load(folder, recipe, 1e6, None)
+        expected = apply_preprocessing(train, other, other, 'pclip99')[1][['heavy', 'sparse']].to_numpy(dtype=np.float32)
+        np.testing.assert_allclose(features, expected, rtol=1e-6)
+
+
 class DefinitionTests(unittest.TestCase):
     def test_experiment_numbers_round_trip(self):
         from utils.experiments import EXPERIMENTS, experiment_number, split_experiment_number

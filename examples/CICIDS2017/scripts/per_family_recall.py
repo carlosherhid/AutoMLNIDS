@@ -55,7 +55,7 @@ def load_test_inputs(data_dir, recipe, scale_factor, features_file):
     if recipe['rescale']:
         test[columns] = rescale_near_zero(test[columns], scale_factor)
     method = recipe['preprocess']
-    if method in ('standard', 'quantile'):
+    if method in ('standard', 'quantile', 'pclip99'):
         train = pd.read_csv(os.path.join(data_dir, 'train.csv'))   # the statistics are those of the training split
         _, test, _ = apply_preprocessing(train, test, test, method)
     elif method != 'none':

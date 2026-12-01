@@ -4,6 +4,7 @@ from sklearn.preprocessing import QuantileTransformer, StandardScaler
 
 LOG_MINMAX_EPS = 1e-9
 NEAR_ZERO_THRESHOLD = 1e-6      # |x| below this is "near zero" for the rescaling of Experiment 4
+CLIP_PERCENTILE = 99.0          # of the training values of each column, for 'pclip99' (chosen on the validation split before training any model)
 
 
 def rescale_near_zero(values, factor, threshold=NEAR_ZERO_THRESHOLD):
@@ -25,6 +26,8 @@ def apply_preprocessing(train_data, test_data, val_data, method):
       standard : z-score (StandardScaler)
       logminmax: log10(x + eps) mapped back to [0, 1] (eps = 1e-9), a stateless log scaling
       quantile : QuantileTransformer to a uniform [0, 1] distribution (rank-based)
+      pclip99  : each column divided by its 99th percentile in the training split and clipped to 1, one scale per feature; a column whose
+                 percentile is 0 is left as it is
     'none' leaves the data untouched."""
     if method == 'none':
         return train_data, test_data, val_data
@@ -36,6 +39,12 @@ def apply_preprocessing(train_data, test_data, val_data, method):
 
         def transform(values):
             return (np.log10(np.clip(values, 0, None) + LOG_MINMAX_EPS) - low) / (-low)
+    elif method == 'pclip99':
+        top = np.percentile(train_data[feature_columns].values.astype(np.float64), CLIP_PERCENTILE, axis=0)
+        top[top <= 0] = 1.0
+
+        def transform(values):
+            return np.minimum(values / top, 1.0)
     elif method in ('standard', 'quantile'):
         transformer = StandardScaler() if method == 'standard' else QuantileTransformer(
             n_quantiles=1000, output_distribution='uniform', subsample=100_000, random_state=0)

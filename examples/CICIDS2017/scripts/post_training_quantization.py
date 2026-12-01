@@ -7,7 +7,7 @@ fake-quantization during training), using a handful of calibration batches to
 estimate activation ranges.
 
 The input transformation of the experiment whose FP32 network is quantized must be given here too (--scale_close_to_zero for
-Experiment 4, --preprocess standard / logminmax / quantile for Experiments 6-8): the calibration and the test then see exactly
+Experiment 4, --preprocess standard / logminmax / quantile for Experiments 6-8 and pclip99 for Experiment 13): the calibration and the test then see exactly
 the data the network was trained on, so the PTQ and QAT numbers of an experiment differ only in how the network is quantized.
 
 Usage:
@@ -58,7 +58,7 @@ def main():
     parser.add_argument('--seed', type=int, default=42)
     parser.add_argument('--scale_close_to_zero', action='store_true')
     parser.add_argument('--scale_factor', type=float, default=1e6)
-    parser.add_argument('--preprocess', type=str, default='none', choices=['none', 'standard', 'logminmax', 'quantile'],
+    parser.add_argument('--preprocess', type=str, default='none', choices=['none', 'standard', 'logminmax', 'quantile', 'pclip99'],
                         help='Alternative input transformation of Experiments 6-8 (as in autogluon_to_pytorch_qat.py); fitted on the training split only')
     parser.add_argument('--calibration_batches', type=int, default=20,
                          help='Number of training batches used to calibrate activation ranges')

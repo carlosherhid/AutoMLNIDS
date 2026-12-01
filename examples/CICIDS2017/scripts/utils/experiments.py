@@ -41,8 +41,10 @@ EXPERIMENTS = {
          '--normal --qat --disable_early_stopping --keep_batchnorm'),
     12: ('Exp. 4, BatchNorm folded', 'Exp. 4 with the BatchNorm kept in training and folded into the next Linear',
          '--normal --qat --disable_early_stopping --scale_close_to_zero --keep_batchnorm'),
-    # Second round: Exp. 3 with only the way the network is quantized changed, so its FP32 network is that of Exp. 3 (13 is reserved for the per-feature
-    # clipping of the input).
+    # Second round, the settings of Exp. 3. 13 changes the input (a scale per feature, with clipping); 14 and 15 change only the way the network is
+    # quantized, so their FP32 network is that of Exp. 3.
+    13: ('Percentile clipping', 'input representation: per-feature clipping at the 99th percentile of the training split',
+         '--normal --qat --disable_early_stopping --preprocess pclip99'),
     14: ('Float first layer', 'Exp. 3 with the first layer kept in float32 (the input is not quantized)',
          '--normal --qat --disable_early_stopping --float_first_layer'),
     15: ('Histogram observers', 'Exp. 3 with histogram observers for the activations, the input included',

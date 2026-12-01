@@ -391,7 +391,7 @@ def main():
     parser.add_argument('--save_processed_csv', action='store_true',
                         help='also write the modified/pruned copies of the data (train_scaled.csv, ...) into --output_dir; by default nothing is written')
     parser.add_argument('--scale_factor', type=float, default=1e6, help='Multiplicative factor applied to near-zero feature values when --scale_close_to_zero is set (default: 1e6; see scripts/scale_factor_sweep.py)')
-    parser.add_argument('--preprocess', type=str, default='none', choices=['none', 'standard', 'logminmax', 'quantile'],
+    parser.add_argument('--preprocess', type=str, default='none', choices=['none', 'standard', 'logminmax', 'quantile', 'pclip99'],
                         help='Alternative input transformation to compare against --scale_close_to_zero (see apply_preprocessing); fitted on the training split only')
 
     args = parser.parse_args()
