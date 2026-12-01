@@ -7,13 +7,15 @@ multi-seed runs (seed i is evaluated on split_i). Run it after Experiments 1-5 h
                (rescaling of Experiment 4, standardization / log / quantile of Experiments 6-8), so PTQ and QAT are compared on the same data
   equivalence  prediction agreement between the AutoGluon model and the FP32 replica of --equivalence_experiment (default Experiment 3,
                whose input is Min-Max only: AutoGluon applies its own preprocessing on top of it, so the two do not see the same input), seed 0, on split_0
-  noise        accuracy of the Experiment 4 FP32 and QAT models, seed 0, under Gaussian input noise (robustness_noise_eval.py)
+  noise        accuracy of the Experiment 4 FP32 and QAT models, seed 0, under Gaussian input noise (robustness_noise_eval.py); with
+               --noise_seeds, one run per seed on its own split, in noise/seed_<s>/
   resolution   share of each feature's resolution that survives 8-bit input quantization, on split_0
   tradeoff     size and latency of the model of Experiments 1-5, seed 0, one thread (build_tradeoff_table.py)
   engines      re-evaluation of the checkpoints of Experiments 1-5 with other quantized engines (evaluate_checkpoint_metrics.py)
-  sweep        Experiment 4 for a range of rescaling factors, seed 0, on split_0 (scale_factor_sweep.py)
+  sweep        Experiment 4 for a range of rescaling factors, seed 0, on split_0 (scale_factor_sweep.py); with --sweep_seeds, one sweep per seed on
+               its own split, in scale_sweep/seed_<s>/
 
-Everything is written under <data_root>/analyses/, one log per stage.
+Everything is written under <data_root>/analyses/, one log per stage. Nothing is overwritten: a stage whose log exists is not run again.
 
 Usage:
     python scripts/run_analyses.py --data_root <data>/balanced_binary [--stages ptq noise ...] [--seeds 0 1 2 3 4]
@@ -82,7 +84,15 @@ def main():
     parser.add_argument('--latency_threads', type=int, default=1)
     parser.add_argument('--sweep_epochs', type=int, default=100)
     parser.add_argument('--sweep_factors', type=float, nargs='+', default=None)
+    parser.add_argument('--noise_seeds', type=int, nargs='+', default=None,
+                        help='run the noise stage once per seed s (checkpoints and split of seed s), writing to noise/seed_<s>/ (default: --paper_seed, in noise/)')
+    parser.add_argument('--sweep_seeds', type=int, nargs='+', default=None,
+                        help='run the rescaling-factor sweep once per seed s (split s), writing to scale_sweep/seed_<s>/ (default: --paper_seed, in scale_sweep/)')
+    parser.add_argument('--consistent_weight_quantizer', action='store_true',
+                        help='the experiments used --consistent_weight_quantizer: the sweep is run the same way (--out_dir must contain "consistent")')
     args = parser.parse_args()
+    if args.consistent_weight_quantizer and 'consistent' not in os.path.basename(os.path.normpath(args.out_dir)).lower():
+        parser.error('--consistent_weight_quantizer changes the QAT numerics: give an --out_dir whose name contains "consistent"')
 
     root = os.path.abspath(args.data_root)
     predictor = os.path.join(root, 'split_0', 'automl_search')
@@ -99,8 +109,18 @@ def main():
     failures = []
 
     def stage(name, command, log_name=None):
-        if run(command, os.path.join(out, (log_name or name) + '.txt')) != 0:
+        log_path = os.path.join(out, (log_name or name) + '.txt')
+        if os.path.exists(log_path):
+            print(f'ERROR: {log_path} exists, so this stage is not run: nothing is overwritten (use another --out_dir, or move that log away)', flush=True)
             failures.append(log_name or name)
+        elif run(command, log_path) != 0:
+            failures.append(log_name or name)
+
+    def seed_runs(seeds, folder, name):
+        # (seed, output folder, log name) of a stage run for each of `seeds`; without the option, the paper seed with the folder and log of one run
+        if seeds is None:
+            return [(args.paper_seed, os.path.join(out, folder), name)]
+        return [(seed, os.path.join(out, folder, f'seed_{seed}'), f'{name}_seed{seed}') for seed in seeds]
 
     paper = args.paper_seed
     for name in args.stages:
@@ -121,11 +141,12 @@ def main():
                          '--output_csv', os.path.join(out, f'functional_equivalence_exp{experiment}.csv')] +
                   [flag for flag in input_flags(experiment) if flag == '--scale_close_to_zero'], f'equivalence_exp{experiment}')
         elif name == 'noise':
-            os.makedirs(os.path.join(out, 'noise'), exist_ok=True)
-            stage(name, [python, script('robustness_noise_eval.py'), '--predictor_path', predictor,
-                         '--data_dir', split(paper), '--normal_model_path', checkpoint('normal', EXPERIMENT_4, paper),
-                         '--qat_model_path', checkpoint('qat', EXPERIMENT_4, paper), '--scale_close_to_zero',
-                         '--seed', str(paper), '--output_dir', os.path.join(out, 'noise')])
+            for seed, folder, log_name in seed_runs(args.noise_seeds, 'noise', name):
+                os.makedirs(folder, exist_ok=True)
+                stage(name, [python, script('robustness_noise_eval.py'), '--predictor_path', predictor,
+                             '--data_dir', split(seed), '--normal_model_path', checkpoint('normal', EXPERIMENT_4, seed),
+                             '--qat_model_path', checkpoint('qat', EXPERIMENT_4, seed), '--scale_close_to_zero',
+                             '--seed', str(seed), '--output_dir', folder], log_name)
         elif name == 'resolution':
             stage(name, [python, script('input_resolution_diagnostic.py'), '--data_dir', split(paper),
                          '--output_csv', os.path.join(out, 'input_resolution.csv')])
@@ -142,14 +163,20 @@ def main():
                              '--seeds'] + [str(s) for s in args.seeds] +
                       ['--output_csv', os.path.join(out, f'detailed_metrics_{engine}.csv')], f'engines_{engine}')
         elif name == 'sweep':
-            os.makedirs(os.path.join(out, 'scale_sweep'), exist_ok=True)
-            command = [python, script('scale_factor_sweep.py'), '--predictor_path', predictor, '--data_dir', split(paper),
-                       '--output_dir', os.path.join(out, 'scale_sweep'), '--epochs', str(args.sweep_epochs), '--seed', str(paper)]
-            if args.sweep_factors:
-                command += ['--factors'] + [str(f) for f in args.sweep_factors]
-            if args.keep_batchnorm:      # scale_factor_sweep.py forwards --extra_args to autogluon_to_pytorch_qat.py (default: --disable_early_stopping)
-                command += ['--extra_args', '--disable_early_stopping --keep_batchnorm']
-            stage(name, command)
+            for seed, folder, log_name in seed_runs(args.sweep_seeds, 'scale_sweep', name):
+                os.makedirs(folder, exist_ok=True)
+                command = [python, script('scale_factor_sweep.py'), '--predictor_path', predictor, '--data_dir', split(seed),
+                           '--output_dir', folder, '--epochs', str(args.sweep_epochs), '--seed', str(seed)]
+                if args.sweep_factors:
+                    command += ['--factors'] + [str(f) for f in args.sweep_factors]
+                # scale_factor_sweep.py forwards --extra_args to autogluon_to_pytorch_qat.py (its default: --disable_early_stopping). The AutoGluon
+                # predictor was trained on split_0, so it is not evaluated on the test set of another split
+                extra = [flag for flag, wanted in (('--keep_batchnorm', args.keep_batchnorm),
+                                                   ('--consistent_weight_quantizer', args.consistent_weight_quantizer),
+                                                   ('--skip_autogluon_eval', seed != 0)) if wanted]
+                if extra:
+                    command += ['--extra_args', ' '.join(['--disable_early_stopping'] + extra)]
+                stage(name, command, log_name)
 
     print('\n===== done =====')
     if failures:

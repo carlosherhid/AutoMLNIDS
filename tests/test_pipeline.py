@@ -1150,6 +1150,81 @@ class PercentileClippingTests(unittest.TestCase):
         np.testing.assert_allclose(features, expected, rtol=1e-6)
 
 
+class AnalysisSeedTests(unittest.TestCase):
+    """run_analyses.py: noise and sweep for several seeds, the single-seed commands as before, and no stage log overwritten."""
+
+    def call(self, *flags, root=None):
+        """(data root, [(command after the python executable, log path relative to the root)], exit code) without running anything."""
+        import contextlib
+        import io
+        import run_analyses as ra
+        root = root or tempfile.mkdtemp()
+        commands, code = [], 0
+        original_run, original_argv = ra.run, sys.argv
+        ra.run = lambda command, log_path: commands.append((command[1:], os.path.relpath(log_path, root).replace(os.sep, '/'))) or 0
+        sys.argv = ['run_analyses.py', '--data_root', root, *flags]
+        try:
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                ra.main()
+        except SystemExit as error:
+            code = error.code
+        finally:
+            ra.run, sys.argv = original_run, original_argv
+        return root, commands, code
+
+    @staticmethod
+    def option(command, name):
+        return command[command.index(name) + 1] if name in command else None
+
+    def test_without_the_new_options_the_commands_are_the_ones_of_a_single_seed(self):
+        root, commands, code = self.call('--stages', 'noise', 'sweep')
+        self.assertEqual(code, 0)
+        (noise, noise_log), (sweep, sweep_log) = commands
+        self.assertEqual((noise_log, sweep_log), ('analyses/noise.txt', 'analyses/sweep.txt'))
+        self.assertEqual(self.option(noise, '--output_dir'), os.path.join(root, 'analyses', 'noise'))
+        self.assertEqual(self.option(sweep, '--output_dir'), os.path.join(root, 'analyses', 'scale_sweep'))
+        self.assertIsNone(self.option(sweep, '--extra_args'))
+        _, commands, _ = self.call('--stages', 'sweep', '--keep_batchnorm')
+        self.assertEqual(self.option(commands[0][0], '--extra_args'), '--disable_early_stopping --keep_batchnorm')
+
+    def test_each_seed_uses_its_split_its_models_and_its_folder(self):
+        root, commands, code = self.call('--stages', 'noise', '--noise_seeds', '0', '3', '--models_dir', 'compressed_models_consistent')
+        self.assertEqual(code, 0)
+        for (command, log), seed in zip(commands, (0, 3)):
+            self.assertEqual(log, f'analyses/noise_seed{seed}.txt')
+            self.assertEqual(self.option(command, '--data_dir'), os.path.join(root, f'split_{seed}'))
+            self.assertTrue(self.option(command, '--qat_model_path').endswith(f'qat_pytorch_model_exp10040{seed}.pth'))
+            self.assertEqual(self.option(command, '--seed'), str(seed))
+            self.assertEqual(self.option(command, '--output_dir'), os.path.join(root, 'analyses', 'noise', f'seed_{seed}'))
+
+    def test_the_sweep_of_each_seed_follows_the_protocol_of_the_runs(self):
+        root, commands, code = self.call('--stages', 'sweep', '--sweep_seeds', '0', '1', '--keep_batchnorm', '--consistent_weight_quantizer',
+                                         '--out_dir', 'analyses_consistent')
+        self.assertEqual(code, 0)
+        for (command, log), seed in zip(commands, (0, 1)):
+            self.assertEqual(log, f'analyses_consistent/sweep_seed{seed}.txt')
+            self.assertEqual(self.option(command, '--data_dir'), os.path.join(root, f'split_{seed}'))
+            self.assertEqual(self.option(command, '--output_dir'), os.path.join(root, 'analyses_consistent', 'scale_sweep', f'seed_{seed}'))
+        base = '--disable_early_stopping --keep_batchnorm --consistent_weight_quantizer'
+        self.assertEqual(self.option(commands[0][0], '--extra_args'), base)
+        self.assertEqual(self.option(commands[1][0], '--extra_args'), base + ' --skip_autogluon_eval')   # the predictor saw split_0 only
+
+    def test_an_existing_stage_log_is_kept_and_the_stage_is_not_run(self):
+        root = tempfile.mkdtemp()
+        os.makedirs(os.path.join(root, 'analyses'))
+        with open(os.path.join(root, 'analyses', 'noise_seed1.txt'), 'w', encoding='utf-8') as handle:
+            handle.write('first run')
+        _, commands, code = self.call('--stages', 'noise', '--noise_seeds', '0', '1', root=root)
+        self.assertEqual([log for _, log in commands], ['analyses/noise_seed0.txt'])
+        self.assertEqual(code, 1)
+        with open(os.path.join(root, 'analyses', 'noise_seed1.txt'), encoding='utf-8') as handle:
+            self.assertEqual(handle.read(), 'first run')
+
+    def test_the_consistent_quantizer_needs_its_own_output_folder(self):
+        _, commands, code = self.call('--stages', 'sweep', '--consistent_weight_quantizer')
+        self.assertEqual((commands, code), ([], 2))
+
+
 class DefinitionTests(unittest.TestCase):
     def test_experiment_numbers_round_trip(self):
         from utils.experiments import EXPERIMENTS, experiment_number, split_experiment_number
