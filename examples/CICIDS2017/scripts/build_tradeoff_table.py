@@ -28,7 +28,7 @@ from autogluon.tabular import TabularPredictor
 sys.path.insert(0, os.path.dirname(__file__))
 from utils.experiments import EXPERIMENTS, PAPER_EXPERIMENTS, split_experiment_number  # noqa: E402
 from utils.log_parsing import parse_log_file  # noqa: E402
-from utils.quantization import DEFAULT_ENGINE, set_quantized_engine  # noqa: E402
+from utils.quantization import DEFAULT_ENGINE, FloatFirstLayerWrapper, is_float_first_layer, set_quantized_engine  # noqa: E402
 from utils.model import network_layers_sparsity, get_prunable  # noqa: E402
 from utils.cpu_loading import allow_cpu_loading  # noqa: E402
 from autogluon_to_pytorch_qat import AutoReplicatedNN, QATWrapper, get_model_architecture  # noqa: E402
@@ -85,7 +85,8 @@ def measure_latency(model, X_sample, batch_size=1, n_repeats=200):
 def try_load_checkpoint(path, kind, architecture, input_feature_size):
     """The model of a checkpoint written by autogluon_to_pytorch_qat.py, or None if the file does not exist. A 'qat' checkpoint is an INT8 model: it is
     rebuilt with the qnnpack QAT configuration, the one those runs use (default --qconfig), so a checkpoint trained with `--qconfig x86` (Experiments
-    9 and 10, not used in the paper) does not load here (its state dict does not match)."""
+    9 and 10, not used in the paper) does not load here (its state dict does not match). A checkpoint that keeps the first layer in float32
+    (--float_first_layer) is recognised by its content and rebuilt that way."""
     if not os.path.exists(path):
         return None
     base = AutoReplicatedNN(architecture, input_feature_size)
@@ -93,11 +94,15 @@ def try_load_checkpoint(path, kind, architecture, input_feature_size):
         base.load_state_dict(torch.load(path, map_location='cpu'))
         base.eval()
         return base
-    wrapper = QATWrapper(base)
+    state = torch.load(path, map_location='cpu')
+    float_first = is_float_first_layer(state, base.main_block)
+    wrapper = FloatFirstLayerWrapper(base) if float_first else QATWrapper(base)
     wrapper.qconfig = torch.quantization.get_default_qat_qconfig('qnnpack')
+    if float_first:
+        wrapper.keep_first_layer_float()
     torch.quantization.prepare_qat(wrapper, inplace=True)  # requires model.training == True
     wrapper = torch.quantization.convert(wrapper.eval())
-    wrapper.load_state_dict(torch.load(path, map_location='cpu'))
+    wrapper.load_state_dict(state)
     wrapper.eval()
     return wrapper
 

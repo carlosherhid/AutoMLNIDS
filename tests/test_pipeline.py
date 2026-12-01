@@ -5,6 +5,7 @@ their guard, and the consistency of the experiment definitions. They use small s
     python -m unittest discover -s tests -v
 """
 import ast
+import copy
 import importlib.util
 import itertools
 import json
@@ -921,6 +922,115 @@ class NothingIsOverwrittenTests(unittest.TestCase):
                 os.remove(os.path.join(self.folder, existing))
 
 
+class FloatFirstLayerTests(unittest.TestCase):
+    """--float_first_layer: the first Linear runs in float32 and the input is not quantized; the rest of the network is converted to INT8 as usual."""
+
+    @staticmethod
+    def network():
+        """The layout of the replica (main_block, a BatchNorm replaced by an Identity before the first Linear); the first neuron reads 1000 * x0."""
+        import torch
+        import torch.nn as nn
+
+        class Base(nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.main_block = nn.Sequential(nn.Identity(), nn.Linear(6, 8), nn.ReLU(), nn.Linear(8, 8), nn.ReLU(), nn.Linear(8, 2))
+
+            def forward(self, x):
+                return self.main_block(x)
+
+        torch.manual_seed(0)
+        base = Base()
+        with torch.no_grad():
+            base.main_block[1].weight[0] = 0
+            base.main_block[1].weight[0, 0] = 1000.0
+            base.main_block[1].bias[0] = 0
+        return base
+
+    def quantized(self, float_first):
+        import torch
+        import torch.nn as nn
+        from torch.quantization import DeQuantStub, QuantStub, convert, get_default_qat_qconfig, prepare_qat
+        from utils.quantization import FloatFirstLayerWrapper
+
+        class Standard(nn.Module):
+            def __init__(self, model):
+                super().__init__()
+                self.quant, self.model, self.dequant = QuantStub(), model, DeQuantStub()
+
+            def forward(self, x):
+                return self.dequant(self.model(self.quant(x)))
+
+        net = FloatFirstLayerWrapper(self.network()) if float_first else Standard(self.network())
+        net.qconfig = get_default_qat_qconfig('qnnpack')
+        if float_first:
+            net.keep_first_layer_float()
+        prepare_qat(net, inplace=True)
+        calibration = torch.rand(512, 6, generator=torch.Generator().manual_seed(1))
+        calibration[:, 0] *= 0.002                                      # a heavy-tailed feature: its bulk is far below one input step
+        net(calibration)
+        fake = copy.deepcopy(net)
+        return fake, convert(net.eval())
+
+    def test_the_first_layer_stays_float_and_the_rest_is_int8(self):
+        import torch
+        import torch.nn as nn
+        fake, int8 = self.quantized(float_first=True)
+        self.assertEqual(fake.float_layers, 3)
+        for module in list(fake.model.main_block)[:3]:
+            self.assertFalse(hasattr(module, 'activation_post_process'))
+            self.assertFalse(hasattr(module, 'weight_fake_quant'))
+        self.assertTrue(hasattr(fake.model.main_block[3], 'weight_fake_quant'))
+        self.assertIs(type(int8.model.main_block[1]), nn.Linear)
+        self.assertEqual(int8.model.main_block[1].weight.dtype, torch.float32)
+        self.assertEqual(int8.model.main_block[3].weight().dtype, torch.qint8)
+
+    def test_values_below_an_input_step_reach_the_quantized_layers(self):
+        import torch
+        rows = torch.full((2, 6), 0.5)
+        rows[:, 0] = torch.tensor([0.0, 0.001])                         # both are input code 0 when the input is quantized in steps of 1/255
+        for float_first, distinct in ((False, False), (True, True)):
+            _, int8 = self.quantized(float_first)
+            seen = []
+            handle = int8.quant.register_forward_hook(lambda module, inputs, output: seen.append(output.int_repr().clone()))
+            with torch.no_grad():
+                int8(rows)
+            handle.remove()
+            self.assertEqual(bool((seen[0][0] != seen[0][1]).any()), distinct, float_first)
+
+    def test_the_checkpoint_is_recognised_loaded_and_refused_by_the_exporter(self):
+        import torch
+        import torch.nn as nn
+        from torch.quantization import DeQuantStub, QuantStub
+        import export_qat_int8 as ex
+        from utils.quantization import FloatFirstLayerWrapper, is_float_first_layer
+
+        class Standard(nn.Module):
+            def __init__(self, model):
+                super().__init__()
+                self.quant, self.model, self.dequant = QuantStub(), model, DeQuantStub()
+
+            def forward(self, x):
+                return self.dequant(self.model(self.quant(x)))
+
+        _, int8 = self.quantized(float_first=True)
+        _, plain = self.quantized(float_first=False)
+        block = self.network().main_block
+        self.assertTrue(is_float_first_layer(int8.state_dict(), block))
+        self.assertFalse(is_float_first_layer(plain.state_dict(), block))
+        load, = functions_of('build_tradeoff_table.py', 'try_load_checkpoint', os=os, torch=torch, QATWrapper=Standard,
+                             FloatFirstLayerWrapper=FloatFirstLayerWrapper, is_float_first_layer=is_float_first_layer,
+                             AutoReplicatedNN=lambda architecture, size: self.network())
+        rows = torch.rand(64, 6, generator=torch.Generator().manual_seed(2))
+        for model in (int8, plain):
+            path = os.path.join(tempfile.mkdtemp(), 'qat.pth')
+            torch.save(model.state_dict(), path)
+            with torch.no_grad():
+                self.assertTrue(torch.equal(load(path, 'qat', None, 6)(rows), model(rows)))
+        with self.assertRaisesRegex(ValueError, 'float32'):
+            ex.load_quantized_model(int8.state_dict())
+
+
 class DefinitionTests(unittest.TestCase):
     def test_experiment_numbers_round_trip(self):
         from utils.experiments import EXPERIMENTS, experiment_number, split_experiment_number
@@ -935,7 +1045,7 @@ class DefinitionTests(unittest.TestCase):
         self.assertEqual(ra.input_flags(4), ['--scale_close_to_zero'])
         self.assertEqual(ra.input_flags(6), ['--preprocess', 'standard'])
         self.assertEqual(ra.input_flags(8), ['--preprocess', 'quantile'])
-        self.assertEqual(sorted(ra.EQUIVALENCE_EXPERIMENTS), [1, 2, 3, 4, 9, 10, 11, 12])      # no feature selection, no alternative representation
+        self.assertEqual(sorted(ra.EQUIVALENCE_EXPERIMENTS), [1, 2, 3, 4, 9, 10, 11, 12, 14])  # no feature selection, no alternative representation
 
     def test_every_python_file_parses_and_every_shell_script_is_valid(self):
         for path in ROOT.rglob('*.py'):

@@ -56,6 +56,8 @@ class QATWrapper(nn.Module):
 
 def load_quantized_model(state_dict):
     """Rebuild the converted model from the checkpoint alone (layer shapes come from the packed weights)."""
+    if any(re.match(r'model\.main_block\.\d+\.weight$', k) for k in state_dict):
+        raise ValueError('This checkpoint keeps a layer in float32 (--float_first_layer): the firmware only runs int8 layers')
     indices = sorted(int(m.group(1)) for k in state_dict if (m := re.match(r'model\.main_block\.(\d+)\._packed_params\._packed_params$', k)))
     if not indices:
         raise ValueError('No quantized Linear layers found: is this a QAT-converted checkpoint?')

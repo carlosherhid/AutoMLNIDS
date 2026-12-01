@@ -21,7 +21,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 from utils.common import patch_stale_predictor  # noqa: E402
 from utils.experiments import existing_run_files  # noqa: E402
 from utils.preprocessing import apply_preprocessing, rescale_near_zero  # noqa: E402
-from utils.quantization import (DEFAULT_ENGINE, compare_fake_quantized_and_int8, consistent_weight_qconfig,  # noqa: E402
+from utils.quantization import (DEFAULT_ENGINE, FloatFirstLayerWrapper, compare_fake_quantized_and_int8, consistent_weight_qconfig,  # noqa: E402
                                 fold_batchnorm_into_next_linear, format_conversion_report, frozen_observers, set_quantized_engine,
                                 write_conversion_csv)
 from utils.cpu_loading import allow_cpu_loading  # noqa: E402
@@ -375,6 +375,10 @@ def main():
                              'see utils/quantization.py consistent_weight_qconfig), and freeze the observers before convert() so that the INT8 model uses '
                              'exactly the quantization parameters of the fake-quantized one. Changes the QAT training numerics, so the runs go to their own '
                              '--output_dir; without it every number is the one of the original protocol (needs --qat)')
+    parser.add_argument('--float_first_layer', action='store_true',
+                        help='mixed precision: keep the first Linear, and the layers up to the next one, in float32, so that the input is not quantized; the '
+                             'rest of the network is quantized as usual. The INT8 exporters of the firmware do not accept these checkpoints and '
+                             '--diagnose_conversion is skipped (needs --qat)')
     parser.add_argument('--diagnose_conversion', action='store_true',
                         help='after the INT8 accuracies, compare the INT8 model with the fake-quantized one stage by stage on the test rows (error of each '
                              'stage in quantization steps, quantization parameters, weights, logits; utils/quantization.py) and write '
@@ -394,6 +398,10 @@ def main():
         parser.error('--keep_batchnorm needs --normal and --qat together (the QAT starts from the folded FP32 network)')
     if args.keep_batchnorm and args.prune_model:
         parser.error('--keep_batchnorm cannot be combined with --prune_model')
+    if args.float_first_layer and not args.qat:
+        parser.error('--float_first_layer changes how the QAT model is quantized: it needs --qat')
+    if args.float_first_layer and args.prune_model:
+        parser.error('--float_first_layer cannot be combined with --prune_model')
     if args.diagnose_conversion and not args.qat:
         parser.error('--diagnose_conversion compares the INT8 model with the fake-quantized one: it needs --qat')
     if args.consistent_weight_quantizer and not args.qat:
@@ -491,7 +499,10 @@ def main():
             qat_model.load_state_dict(normal_model.state_dict())
             print('QAT starts from the folded FP32 weights (--keep_batchnorm)')
 
-        qat_model = QATWrapper(qat_model).to(device)
+        if args.float_first_layer:
+            qat_model = FloatFirstLayerWrapper(qat_model).to(device)
+        else:
+            qat_model = QATWrapper(qat_model).to(device)
         qat_model.qconfig = torch.quantization.get_default_qat_qconfig(args.qconfig)
         print(f'QAT configuration: {args.qconfig}')
         if args.consistent_weight_quantizer:
@@ -505,6 +516,10 @@ def main():
             qat_model.qconfig = consistent
         else:
             print('Weight fake-quantizer: the default one of the configuration (fused kernel)')
+        if args.float_first_layer:
+            qat_model.keep_first_layer_float()
+            print(f'Float first layer (--float_first_layer): the first {qat_model.float_layers} modules of the network stay in float32 and the input is '
+                  'not quantized')
         prepare_qat(qat_model, inplace=True)
         # marks the logs of the runs in which the validation pass left the observers alone (earlier ones let it update them)
         print('Validation with the observers frozen (they only update on the training batches)')
@@ -565,7 +580,9 @@ def main():
                 print(f'Accuracy of the QAT model (INT8, {engine} engine) on the test dataset: {other_accuracy * 100:.2f}%')
         torch.backends.quantized.engine = default_engine
 
-        if args.diagnose_conversion:
+        if args.diagnose_conversion and args.float_first_layer:
+            print('Conversion diagnostic skipped: it compares quantized stages and the first layer of this network is in float32 (--float_first_layer)')
+        elif args.diagnose_conversion:
             # after every reported number, on the two models of this run (the engine is the default one again): nothing below changes them
             report = compare_fake_quantized_and_int8(fake_quantized_model, qat_model, test_loader, args.diagnose_rows)
             for line in format_conversion_report(report):
@@ -577,7 +594,7 @@ def main():
         print("Weights after quantization:")
         # Print weights from the first Linear layer
         for layer in qat_model.model.main_block:
-            if isinstance(layer, nn.Linear):
+            if isinstance(layer, nn.Linear) and not args.float_first_layer:          # a float layer has no integer weights
                 print(torch.int_repr(layer.weight))
                 break
 

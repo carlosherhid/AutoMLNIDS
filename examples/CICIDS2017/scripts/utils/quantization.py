@@ -7,7 +7,7 @@ import csv
 
 import torch
 import torch.nn as nn
-from torch.ao.quantization import FakeQuantizeBase
+from torch.ao.quantization import DeQuantStub, FakeQuantizeBase, QuantStub
 
 # The engine that runs every reported INT8 number. The QAT configuration stays 'qnnpack' (uint8 activations, symmetric per-tensor int8 weights),
 # which is the arithmetic the firmware implements (one requantization multiplier per layer); onednn executes it without the 16-bit saturation of
@@ -41,6 +41,41 @@ def frozen_observers(model):
     finally:
         for quantizer, value in zip(quantizers, enabled):
             quantizer.observer_enabled.copy_(value)
+
+
+class FloatFirstLayerWrapper(nn.Module):
+    """A quantization wrapper whose first Linear, and the layers up to the next Linear, stay in float32 (mixed precision): the input is not quantized,
+    and the QuantStub observes the activations that enter the second Linear. The attribute names are those of QATWrapper (quant, model, dequant), so an
+    FP32 state dict loads into `model` the same way. `model` is a network with its layers in `model.main_block`."""
+
+    def __init__(self, model):
+        super().__init__()
+        self.quant = QuantStub()
+        self.model = model
+        self.dequant = DeQuantStub()
+        linears = [index for index, layer in enumerate(model.main_block) if isinstance(layer, nn.Linear)]
+        if len(linears) < 2:
+            raise ValueError('a float first layer needs a network with at least two Linear layers')
+        self.float_layers = linears[1]          # the modules of main_block before this index run in float32
+
+    def keep_first_layer_float(self):
+        """Call after assigning self.qconfig and before prepare_qat: the float modules get no configuration, so they are never fake-quantized or converted."""
+        for index in range(self.float_layers):
+            self.model.main_block[index].qconfig = None
+
+    def forward(self, x):
+        for index, layer in enumerate(self.model.main_block):
+            if index == self.float_layers:
+                x = self.quant(x)
+            x = layer(x)
+        return self.dequant(x)
+
+
+def is_float_first_layer(state_dict, main_block):
+    """Whether the checkpoint `state_dict` of a converted model keeps its first Linear in float32: a float Linear stores 'weight', a quantized one
+    stores packed parameters. `main_block` is the float network the checkpoint belongs to."""
+    first = next(index for index, layer in enumerate(main_block) if isinstance(layer, nn.Linear))
+    return f'model.main_block.{first}.weight' in state_dict
 
 
 def consistent_weight_qconfig(qconfig):
