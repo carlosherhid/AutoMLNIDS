@@ -22,8 +22,8 @@ from utils.common import patch_stale_predictor  # noqa: E402
 from utils.experiments import existing_run_files  # noqa: E402
 from utils.preprocessing import apply_preprocessing, rescale_near_zero  # noqa: E402
 from utils.quantization import (DEFAULT_ENGINE, FloatFirstLayerWrapper, compare_fake_quantized_and_int8, consistent_weight_qconfig,  # noqa: E402
-                                fold_batchnorm_into_next_linear, format_conversion_report, frozen_observers, set_quantized_engine,
-                                write_conversion_csv)
+                                fold_batchnorm_into_next_linear, format_conversion_report, frozen_observers, histogram_activation_qconfig,
+                                set_quantized_engine, write_conversion_csv)
 from utils.cpu_loading import allow_cpu_loading  # noqa: E402
 
 
@@ -375,6 +375,9 @@ def main():
                              'see utils/quantization.py consistent_weight_qconfig), and freeze the observers before convert() so that the INT8 model uses '
                              'exactly the quantization parameters of the fake-quantized one. Changes the QAT training numerics, so the runs go to their own '
                              '--output_dir; without it every number is the one of the original protocol (needs --qat)')
+    parser.add_argument('--activation_observer', type=str, default='default', choices=['default', 'histogram'],
+                        help='observer of the activation fake-quantizers of the QAT model, the input included: the one of --qconfig (default: moving-average '
+                             'min/max) or a HistogramObserver, as in post-training quantization (qnnpack only; training is several times slower; needs --qat)')
     parser.add_argument('--float_first_layer', action='store_true',
                         help='mixed precision: keep the first Linear, and the layers up to the next one, in float32, so that the input is not quantized; the '
                              'rest of the network is quantized as usual. The INT8 exporters of the firmware do not accept these checkpoints and '
@@ -398,6 +401,8 @@ def main():
         parser.error('--keep_batchnorm needs --normal and --qat together (the QAT starts from the folded FP32 network)')
     if args.keep_batchnorm and args.prune_model:
         parser.error('--keep_batchnorm cannot be combined with --prune_model')
+    if args.activation_observer == 'histogram' and (not args.qat or args.qconfig != 'qnnpack'):
+        parser.error('--activation_observer histogram replaces the activation observers of the qnnpack QAT model: it needs --qat and --qconfig qnnpack')
     if args.float_first_layer and not args.qat:
         parser.error('--float_first_layer changes how the QAT model is quantized: it needs --qat')
     if args.float_first_layer and args.prune_model:
@@ -516,6 +521,9 @@ def main():
             qat_model.qconfig = consistent
         else:
             print('Weight fake-quantizer: the default one of the configuration (fused kernel)')
+        if args.activation_observer == 'histogram':
+            qat_model.qconfig = histogram_activation_qconfig(qat_model.qconfig)
+            print('Activation fake-quantizers: HistogramObserver on the input and every activation (--activation_observer histogram)')
         if args.float_first_layer:
             qat_model.keep_first_layer_float()
             print(f'Float first layer (--float_first_layer): the first {qat_model.float_layers} modules of the network stay in float32 and the input is '

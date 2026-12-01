@@ -45,6 +45,8 @@ EXPERIMENTS = {
     # clipping of the input).
     14: ('Float first layer', 'Exp. 3 with the first layer kept in float32 (the input is not quantized)',
          '--normal --qat --disable_early_stopping --float_first_layer'),
+    15: ('Histogram observers', 'Exp. 3 with histogram observers for the activations, the input included',
+         '--normal --qat --disable_early_stopping --activation_observer histogram'),
 }
 
 # Experiment 5 (feature selection) is still produced for reproducibility, but it is not reported in the paper.

@@ -1031,6 +1031,72 @@ class FloatFirstLayerTests(unittest.TestCase):
             ex.load_quantized_model(int8.state_dict())
 
 
+class HistogramObserverTests(unittest.TestCase):
+    """--activation_observer histogram: HistogramObserver on the input and the activations, the weight quantizer unchanged, still frozen while validating."""
+
+    @staticmethod
+    def build(histogram):
+        import torch
+        import torch.nn as nn
+        from torch.quantization import DeQuantStub, QuantStub, get_default_qat_qconfig, prepare_qat
+        from utils.quantization import consistent_weight_qconfig, histogram_activation_qconfig
+
+        class Wrapper(nn.Module):
+            def __init__(self):
+                super().__init__()
+                self.quant, self.dequant = QuantStub(), DeQuantStub()
+                self.model = nn.Sequential(nn.Linear(6, 16), nn.ReLU(), nn.Linear(16, 2))
+
+            def forward(self, x):
+                return self.dequant(self.model(self.quant(x)))
+
+        torch.manual_seed(0)
+        net = Wrapper()
+        net.qconfig = consistent_weight_qconfig(get_default_qat_qconfig('qnnpack'))
+        if histogram:
+            net.qconfig = histogram_activation_qconfig(net.qconfig)
+        prepare_qat(net, inplace=True)
+        net(torch.rand(256, 6, generator=torch.Generator().manual_seed(1)))
+        return net
+
+    def test_activations_use_the_histogram_observer_and_the_weights_do_not_change(self):
+        from torch.ao.quantization import HistogramObserver
+        net, reference = self.build(histogram=True), self.build(histogram=False)
+        for module in (net.quant, net.model[0], net.model[2]):
+            self.assertIsInstance(module.activation_post_process.activation_post_process, HistogramObserver)
+        self.assertEqual((net.quant.activation_post_process.quant_min, net.quant.activation_post_process.quant_max), (0, 255))
+        self.assertEqual(type(net.model[0].weight_fake_quant), type(reference.model[0].weight_fake_quant))
+        self.assertEqual(type(net.model[0].weight_fake_quant.activation_post_process),
+                         type(reference.model[0].weight_fake_quant.activation_post_process))
+
+    def test_validating_does_not_move_the_histogram_observers(self):
+        import copy
+        import torch
+        import torch.nn as nn
+        import torch.optim as optim
+        from utils.quantization import frozen_observers
+        validate, = functions_of('autogluon_to_pytorch_qat.py', 'validate_pytorch_model', torch=torch, nn=nn, optim=optim, copy=copy,
+                                 frozen_observers=frozen_observers)
+        net = self.build(histogram=True)
+        before = {key: value.clone() for key, value in net.state_dict().items()}
+        rows = 3 * torch.rand(512, 6) - 1                                   # outside the range seen in training
+        validate(net, [(rows, torch.zeros(512, dtype=torch.long))], torch.device('cpu'))
+        after = net.state_dict()
+        self.assertEqual([key for key in before if not torch.equal(before[key], after[key])], [])
+
+    def test_the_converted_model_loads_in_the_standard_rebuild(self):
+        import torch
+        from torch.quantization import convert, get_default_qat_qconfig, prepare_qat
+        net = self.build(histogram=True)
+        int8 = convert(net.eval())
+        rebuilt = self.build(histogram=False)
+        rebuilt = convert(rebuilt.eval())
+        rebuilt.load_state_dict(int8.state_dict())                          # try_load_checkpoint uses the default observers: same state dict
+        rows = torch.rand(64, 6)
+        with torch.no_grad():
+            self.assertTrue(torch.equal(rebuilt(rows), int8(rows)))
+
+
 class DefinitionTests(unittest.TestCase):
     def test_experiment_numbers_round_trip(self):
         from utils.experiments import EXPERIMENTS, experiment_number, split_experiment_number
@@ -1045,7 +1111,7 @@ class DefinitionTests(unittest.TestCase):
         self.assertEqual(ra.input_flags(4), ['--scale_close_to_zero'])
         self.assertEqual(ra.input_flags(6), ['--preprocess', 'standard'])
         self.assertEqual(ra.input_flags(8), ['--preprocess', 'quantile'])
-        self.assertEqual(sorted(ra.EQUIVALENCE_EXPERIMENTS), [1, 2, 3, 4, 9, 10, 11, 12, 14])  # no feature selection, no alternative representation
+        self.assertEqual(sorted(ra.EQUIVALENCE_EXPERIMENTS), [1, 2, 3, 4, 9, 10, 11, 12, 14, 15])  # no feature selection, no other representation
 
     def test_every_python_file_parses_and_every_shell_script_is_valid(self):
         for path in ROOT.rglob('*.py'):

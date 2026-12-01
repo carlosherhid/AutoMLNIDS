@@ -7,7 +7,7 @@ import csv
 
 import torch
 import torch.nn as nn
-from torch.ao.quantization import DeQuantStub, FakeQuantizeBase, QuantStub
+from torch.ao.quantization import DeQuantStub, FakeQuantize, FakeQuantizeBase, HistogramObserver, QConfig, QuantStub
 
 # The engine that runs every reported INT8 number. The QAT configuration stays 'qnnpack' (uint8 activations, symmetric per-tensor int8 weights),
 # which is the arithmetic the firmware implements (one requantization multiplier per layer); onednn executes it without the 16-bit saturation of
@@ -76,6 +76,15 @@ def is_float_first_layer(state_dict, main_block):
     stores packed parameters. `main_block` is the float network the checkpoint belongs to."""
     first = next(index for index, layer in enumerate(main_block) if isinstance(layer, nn.Linear))
     return f'model.main_block.{first}.weight' in state_dict
+
+
+def histogram_activation_qconfig(qconfig):
+    """The qnnpack QAT configuration `qconfig` with the activations, the input included, fake-quantized with a HistogramObserver (the observer of
+    PyTorch's qnnpack post-training configuration) on the same uint8 grid, instead of the moving-average min/max. The weight quantizer is not touched.
+    The observer accumulates a histogram of everything it has seen during training and is several times slower than the default one."""
+    activation = FakeQuantize.with_args(observer=HistogramObserver, quant_min=0, quant_max=255, dtype=torch.quint8,
+                                        qscheme=torch.per_tensor_affine, reduce_range=False)
+    return QConfig(activation=activation, weight=qconfig.weight)
 
 
 def consistent_weight_qconfig(qconfig):
