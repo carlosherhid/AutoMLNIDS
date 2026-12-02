@@ -215,7 +215,7 @@ python scripts/build_preprocessing_table.py --dataset <the same datasets> --outp
 * `build_preprocessing_table.py` (Experiments 3, 4, 6, 7 and 8): the same metrics per input representation, the number of seeds whose INT8 model
   loses more than 2 points, and the paired comparisons of Experiment 4 with each alternative (seed by seed, since seed *i* is trained and tested on
   `split_<i>`): mean difference with its 95 % interval, median, seeds ahead, paired t-test, exact Wilcoxon test and Holm-adjusted p.
-* `build_validation_test_table.py` (finding SCI-005): the best validation accuracy of every FP32 and QAT training next to its test accuracy, and the
+* `build_validation_test_table.py`: the best validation accuracy of every FP32 and QAT training next to its test accuracy, and the
   experiments ranked by each (`--experiments`, default 3 4 6 7 8; all seven of the main protocol with `--experiments 1 2 3 4 6 7 8`), so that a reader can see whether a choice made on the validation set is the one the test set would make. `run_multiseed.py`
   stores `normal_val_accuracy` and `qat_val_accuracy` in the CSV of every new run (the `Restored best checkpoint (val_accuracy=...)` line of the log);
   for older CSVs the script parses them from the execution logs next to them. The validation accuracy is the maximum over the epochs (selection-biased

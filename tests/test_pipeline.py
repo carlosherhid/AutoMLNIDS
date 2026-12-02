@@ -393,8 +393,8 @@ class ConversionDiagnosticTests(unittest.TestCase):
         self.assertGreater(stages['model.main_block.0']['local_mean_lsb'], baseline['model.main_block.0']['local_mean_lsb'] + 0.2)
 
     def test_tanh_has_the_same_fixed_parameters_in_both_models(self):
-        """PyTorch quantizes a Tanh with scale 1/128 and zero point 128 in the fake-quantized and in the INT8 model alike (checked here because the
-        question was whether the INT8 model of the tanh networks quantizes that output differently)."""
+        """PyTorch quantizes a Tanh with scale 1/128 and zero point 128 in the fake-quantized and in the INT8 model alike, so the
+        INT8 model of a tanh network does not quantize that output differently."""
         import torch
         from utils.quantization import compare_fake_quantized_and_int8
         fake, int8, loader = self.build(torch.nn.Tanh)
@@ -763,7 +763,7 @@ def execution_log(normal_validation, normal_test, qat_validation, qat_test, with
 
 
 class ValidationAndRescalingTests(unittest.TestCase):
-    """SCI-005 (validation accuracy stored next to the test accuracy) and PERF-001 (one vectorized near-zero rescaling)."""
+    """The validation accuracy is stored next to the test accuracy, and the near-zero rescaling is one vectorized function."""
 
     @classmethod
     def setUpClass(cls):

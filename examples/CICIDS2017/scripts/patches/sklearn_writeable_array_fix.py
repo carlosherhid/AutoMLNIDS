@@ -1,55 +1,24 @@
 """
-Fix + diagnostics for a 'Classification metrics can't handle a mix of unknown and
-binary targets' crash hit during AutoGluon's NN_TORCH hyperparameter search on a
-SLURM cluster setup (confirmed on both AutoGluon 1.0.0 and 1.6.2, both the
-ray-tune and custom-hpo-logic backends).
+Workaround for a 'Classification metrics can't handle a mix of unknown and binary targets' crash during AutoGluon's NN_TORCH hyperparameter
+search (seen with AutoGluon 1.0.0 and 1.6.2, with both the ray-tune and the custom-hpo-logic backends).
 
-Round 1 (insufficient on its own): probing found scikit-learn's
-`type_of_target()` internally calls `check_array()`, which raised `ValueError:
-cannot set WRITEABLE flag to True of this array` on the array probed at the time;
-`type_of_target()` catches that ValueError internally and falls back to
-`dtype=object`, which then gets misclassified as "unknown" instead of "binary".
-The fix applied for that - pre-copying y_true/y_pred to writeable numpy arrays
-before sklearn's `_check_targets()` ever sees them - is still applied below
-(`_make_writeable` / `_patched_check_targets`), but a full smoke-test run
-showed it does NOT actually resolve the crash: `_patched_check_targets`
-runs (confirmed in the traceback), yet `_orig_check_targets` still raises the same
-error. So the array that broke during standalone probing isn't necessarily the
-same array (or the same failure mode) hit during a real HPO trial.
+Cause: scikit-learn's `type_of_target()` calls `check_array()` internally, which raises `ValueError: cannot set WRITEABLE flag to True of this
+array` on some arrays; `type_of_target()` swallows that error, falls back to `dtype=object` and returns "unknown" instead of "binary". Under
+pandas 2.x Copy-on-Write, a Series taken from a DataFrame column can report `writeable=True` when it is checked and turn into a protected read-only
+view of the same block moments later (for example when AutoGluon holds its own reference), so the flag is a snapshot, not a guarantee.
 
-Round 2 (diagnostics added): wrapped `type_of_target` itself (the name
-as imported into sklearn.metrics._classification's own namespace, same trick as
-`_check_targets` below - Python resolves globals at call time via
-`func.__globals__`, so patching the module attribute here intercepts calls made by
-the original `_check_targets`/`accuracy_score` too) so that whenever it is about
-to return "unknown" - or raise - it dumps to stderr: the input's python type,
-numpy dtype, shape, writeable flag, a sample of raw values and their python types,
-and (by re-invoking check_array standalone) the actual internal exception sklearn
-silently swallows. Ran this on the cluster and got a clean answer: it's `y_true`
-(a uint8 Series, clean data, no NaN/None), reported `writeable: True` by our own
-probe, yet `check_array()` on that same object still raised the WRITEABLE-flag
-ValueError immediately after.
+What the patch does:
+  * `_check_targets` of `sklearn.metrics._classification` is wrapped so that `y_true` and `y_pred` are always copied into fresh writeable numpy
+    arrays (`_make_writeable`). Copying only when the flag reads False is not enough, for the reason above.
+  * `type_of_target`, as imported into the namespace of that module, is wrapped (Python resolves globals at call time, so patching the module
+    attribute also intercepts the calls made by the original `_check_targets` and `accuracy_score`). Whenever it is about to return "unknown" or
+    raise, it prints to stderr the input's python type, numpy dtype, shape, writeable flag, a sample of values and the exception that
+    `check_array` raises when it is called on the same object. Read the job's .err file for the lines that start with
+    "[sklearn_writeable_array_fix]".
 
-Root cause (confirmed): pandas 2.x Copy-on-Write. A Series extracted from a
-DataFrame column can report `writeable=True` the instant you check it, then flip
-to a protected read-only view of the same underlying block once pandas' internal
-reference tracking notices another view exists (e.g. AutoGluon holding its own
-reference, or even our own diagnostics taking a second view) - so the flag is a
-snapshot, not a guarantee. Round 1's `_make_writeable` only copied when the flag
-was *already* False at check time, which missed this: the flag can still be True
-when we check, then be False (and backed by a read-only base) by the time
-`check_array` gets to it moments later. Round 2's `_make_writeable` fixes this by
-copying unconditionally (`Series.to_numpy(copy=True)` / `np.array(y, copy=True)`)
-instead of gating on the current flag value.
-
-Diagnostics stay in place (read the job's .err file for lines starting with
-"[sklearn_writeable_array_fix]") in case a different array trips the same
-"unknown" fallback in the future.
-
-Usage: `import patches.sklearn_writeable_array_fix` (or add scripts/patches to
-sys.path first) near the top of any script that calls into AutoGluon's scoring -
-currently only automl_model_search.py exercises the affected code path (HPO
-tuning). Safe to import multiple times (idempotent).
+Usage: `import patches.sklearn_writeable_array_fix` (or add scripts/patches to sys.path first) near the top of any script that calls into
+AutoGluon's scoring - currently only automl_model_search.py exercises the affected code path (HPO tuning). Safe to import multiple times
+(idempotent).
 """
 import sys
 
@@ -61,16 +30,8 @@ _PATCHED_MARKER = "_writeable_array_fix_applied"
 
 
 def _make_writeable(y):
-    """Always force a real copy, regardless of the array's *current* writeable
-    flag. Round 1 of this fix only copied when `flags.writeable` was already
-    False, which looked right but wasn't: under pandas 2.x Copy-on-Write, a
-    Series extracted from a DataFrame column can report writeable=True at the
-    moment we check it, then flip to a protected read-only view of the same
-    block by the time something downstream (sklearn's own check_array, several
-    calls later) takes its own view - confirmed via the diagnostics
-    below: the array reported writeable=True right before check_array() still
-    raised 'cannot set WRITEABLE flag to True of this array' on it. Since the
-    flag is unreliable, always copy instead of conditionally copying."""
+    """Always return a real copy, whatever the array's current writeable flag says (see the module docstring: the flag is unreliable under pandas
+    Copy-on-Write)."""
     if isinstance(y, (pd.Series, pd.Index)):
         return y.to_numpy(copy=True)
     try:

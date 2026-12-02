@@ -1,5 +1,5 @@
 """
-Validation and test accuracy side by side, for any number of datasets (finding SCI-005: design decisions must not rest on the test set alone).
+Validation and test accuracy side by side, for any number of datasets (design decisions must not rest on the test set alone).
 
 For every experiment: the best validation accuracy of the FP32 training and of the QAT training of each run (the epoch the training restores), and the
 test accuracy of the FP32 model, of the fake-quantized QAT model and of the INT8 model, as mean +/- std over the seeds. Then, per dataset and for the FP32

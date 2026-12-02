@@ -79,7 +79,7 @@ definitions are in `examples/CICIDS2017/scripts/utils/experiments.py`):
 | 2 | early stopping enabled |
 | 3 | LR scheduling enabled |
 | 4 | near-zero feature scaling (x1e6) |
-| 5 | Exp. 4 + feature selection. Retired from the study by the authors' decision on 2026-11-16, not prompted by any finding; it was run on the three datasets and is not reported |
+| 5 | Exp. 4 + feature selection. Retired from the study by the authors' decision on 2026-11-16, not because of its results; it was run on the three datasets and is not reported |
 | 6, 7, 8 | Exp. 3 with standardization, logarithmic Min-Max or a quantile transform of the input instead of the near-zero rescaling (input-representation comparison) |
 | 13 | Exp. 3 with every feature divided by its 99th percentile in the training split and clipped to 1 (`--preprocess pclip99`) |
 | 14 | Exp. 3 with the first layer kept in float32, so that the input is not quantized (`--float_first_layer`). The INT8 exporters of the firmware do not accept these models |
