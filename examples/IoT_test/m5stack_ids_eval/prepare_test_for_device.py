@@ -9,5 +9,5 @@ out = X.copy()
 out["Label"] = y
 out.to_csv("data/test_device.csv", index=False, header=False)
 
-print("Generado: data/test_device.csv")
+print("Written: data/test_device.csv")
 print("Shape:", out.shape)

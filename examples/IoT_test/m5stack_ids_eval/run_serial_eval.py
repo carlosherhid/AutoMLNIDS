@@ -4,7 +4,7 @@ import serial
 import time
 
 def wait_for_ready(ser, max_lines=50):
-    print("Esperando READY...")
+    print("Waiting for READY...")
     for _ in range(max_lines):
         line = ser.readline().decode(errors="ignore").strip()
         if line:
@@ -21,7 +21,7 @@ def main():
     parser.add_argument("--baud", type=int, default=115200)
     args = parser.parse_args()
 
-    print(f"Abriendo puerto {args.port} a {args.baud} baud...")
+    print(f"Opening port {args.port} at {args.baud} baud...")
     ser = serial.Serial(args.port, args.baud, timeout=2)
 
     # Espera inicial

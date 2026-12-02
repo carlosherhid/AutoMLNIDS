@@ -14,6 +14,11 @@ Thumbs.db
 *.pkl
 *.onnx
 execution_log_exp*.txt
+# output of the cluster jobs (it records the node and the paths of the run)
+automl-nids-*.out
+automl-nids-*.err
+slurm-*.out
+slurm-*.err
 paper_results/
 telemetry/
 examples/*/original/

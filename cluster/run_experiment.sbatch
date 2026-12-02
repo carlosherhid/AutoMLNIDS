@@ -45,7 +45,6 @@ echo "=== JOB INFO ==="
 date -u
 hostname
 echo "JOBID=$SLURM_JOB_ID"
-echo "USER=$USER"
 echo "CUDA_VISIBLE_DEVICES=${CUDA_VISIBLE_DEVICES:-<unset>}"
 echo "Stage: $STAGE"
 echo

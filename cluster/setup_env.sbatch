@@ -9,8 +9,7 @@
 #SBATCH --output=automl-nids-setup-%j.out
 #SBATCH --error=automl-nids-setup-%j.err
 
-# One-time job: builds a PERSISTENT venv (not per-job scratch, unlike the
-# classification-leaf example this is adapted from) so every later job just
+# One-time job: builds a PERSISTENT venv (not per-job scratch) so every later job just
 # activates it instead of reinstalling autogluon/torch/etc. every time - that
 # install is heavy (many GB of transitive deps) and we submit many small jobs
 # (multi-seed reruns, sweeps...), not one long one.
@@ -26,7 +25,6 @@ echo "=== JOB INFO ==="
 date -u
 hostname
 echo "JOBID=$SLURM_JOB_ID"
-echo "USER=$USER"
 echo
 
 # Fixed, persistent project location - same path every job expects. Override

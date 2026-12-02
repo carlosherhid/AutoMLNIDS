@@ -14,9 +14,7 @@ Four job scripts:
   experiments over the seeds and the rescaling-factor sweep.
 
 The two GPU scripts name the Python script they run, and stop with an error if PyTorch does not see the GPU the job
-reserved (the training scripts would otherwise fall back to the CPU, whose results are not comparable). A cluster
-scheduler that reviews the submitted scripts can then see that the GPU is used, which it cannot with a generic wrapper
-that only runs `python "$@"`.
+reserved (the training scripts would otherwise fall back to the CPU, whose results are not comparable).
 
 All the scripts must keep Unix (LF) line endings; a CRLF shows up as `bad interpreter` or `$'\r': command not found`
 (`dos2unix cluster/*.sbatch` fixes it). Job stdout/stderr go to `automl-nids-<jobid>.out/.err` in the directory the job

@@ -30,7 +30,6 @@ echo "=== JOB INFO ==="
 date -u
 hostname
 echo "JOBID=$SLURM_JOB_ID"
-echo "USER=$USER"
 echo "Command: $*"
 echo
 

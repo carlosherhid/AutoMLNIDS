@@ -48,7 +48,7 @@ def main():
     layer_entries.sort(key=lambda x: x[0])
 
     if not layer_entries:
-        raise ValueError("No se encontraron capas lineales exportables.")
+        raise ValueError("No exportable linear layers found.")
 
     # the FP32 firmware also applies a ReLU after every hidden layer: stop if the network is not known to be ReLU-only
     verify(args, [tuple(w.shape) for _, _, w in layer_entries])
@@ -100,7 +100,7 @@ def main():
 
     Path(args.output_header).write_text("".join(lines), encoding="utf-8")
 
-    print(f"Header generado en: {args.output_header}")
+    print(f"Header written to: {args.output_header}")
     print(f"Num layers: {len(layer_entries)}")
     print(f"Layer sizes: {layer_sizes}")
 
