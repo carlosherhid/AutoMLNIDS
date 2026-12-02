@@ -1410,6 +1410,34 @@ class DeviceRunAnalysisTests(unittest.TestCase):
         self.assertEqual(load_device_bench('run_device_eval').make_summary(1, 1, 0, 1.0, 9600, 'x.csv')['resumed_from_row'], 0)
 
 
+class DatasetDetectionTests(unittest.TestCase):
+    """dataset_creator.py recognises the dataset by the nearest component of the path of its data directory."""
+
+    def test_the_nearest_folder_that_names_a_dataset_decides(self):
+        import dataset_creator as dc
+        cases = {'/data/UNSW_NB15/original': 'unsw_nb15', 'C:\\data\\TON_IoT\\original': 'ton_iot', '/data/CICIDS2017_improved': 'cicids2017_improved',
+                 '/data/CICIDS2017/original': 'cicids2017', '/data/UNSW_NB15_nosttl/original': 'unsw_nb15', '/data/ics-d2': 'ics-d2',
+                 '/runs/CICIDS2017_improved_results/TON_IoT/original': 'ton_iot',        # the folder above names another dataset
+                 '/runs/unsw_nb15_trials/TON_IoT_dropnum/original': 'ton_iot', 'C:\\unsw-nb15\\ciciot2023\\original': 'ciciot2023'}
+        for path, key in cases.items():
+            with self.subTest(path):
+                self.assertEqual(dc.dataset_key(path), key)
+
+    def test_parameters_and_attack_column_follow_the_same_dataset(self):
+        import dataset_creator as dc
+        path = '/runs/unsw_nb15_trials/TON_IoT/original'
+        self.assertEqual(dc.get_dataset_parameters(path)[2], ['type', 'ts', 'src_ip', 'src_port', 'dst_ip', 'dst_port'])
+        self.assertEqual(dc.get_attack_column(path), 'type')
+        self.assertEqual(dc.get_attack_column('/data/UNSW_NB15/original'), 'attack_cat')
+        self.assertIsNone(dc.get_attack_column('/data/CICIDS2017_improved/original'))
+
+    def test_a_path_that_names_no_dataset_is_refused(self):
+        import dataset_creator as dc
+        with self.assertRaises(ValueError):
+            dc.get_dataset_parameters('/data/mystery/original')
+        self.assertIsNone(dc.get_attack_column('/data/mystery/original'))
+
+
 class RetiredExperimentTests(unittest.TestCase):
     """Experiment 5 is implemented but retired: nothing that runs by default needs it, and a missing experiment does not lose the others."""
 

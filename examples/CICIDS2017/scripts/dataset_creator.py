@@ -23,48 +23,62 @@ def _cicids2017_improved_benign(labels):
     return s.eq('BENIGN') | s.str.lower().str.endswith('- attempted')
 
 
+# the names that identify a dataset in the path of its data directory ('cicids2017_improved' must come before 'cicids2017')
+DATASET_KEYS = ('cicids2017_improved', 'unsw_nb15', 'ton_iot', 'cicids2017', 'cicids2019', 'ciciot2023', 'edge2022', 'ics-d1', 'ics-d2', 'ics-d3')
+
+
+def dataset_key(path):
+    """Which dataset a data directory holds: the name found in the NEAREST component of its path (the dataset folder, or the one above `original`), so
+    that a folder further up whose name is another dataset's cannot decide it. Names are matched case-insensitively and a folder such as
+    UNSW_NB15_nosttl still counts as UNSW_NB15. Raises ValueError when no component of the path names a dataset."""
+    for component in reversed(re.split(r'[\\/]+', path.lower())):
+        normalized = component.replace('-', '_')
+        for key in DATASET_KEYS:
+            if key in component or key.replace('-', '_') in normalized:
+                return key
+    raise ValueError(path)
+
+
 def get_dataset_parameters(filename):
     """Label column, benign value(s) and columns to drop for each dataset, matched on the (absolute) path of the data
-    directory. The benign value can be one label, a collection of labels or a function that returns a boolean mask."""
-    filename_lower = filename.lower()  # dataset names are matched case-insensitively
-    normalized = filename_lower.replace('-', '_')
-    if 'cicids2017_improved' in normalized:   # must be checked before 'cicids2017'
+    directory (see dataset_key). The benign value can be one label, a collection of labels or a function that returns a boolean mask."""
+    key = dataset_key(filename)
+    if key == 'cicids2017_improved':
         return 'Label', _cicids2017_improved_benign, ['id', 'Flow ID', 'Src IP', 'Dst IP', 'Src Port', 'Dst Port',
                                                        'Timestamp', 'Attempted Category']
-    if 'unsw_nb15' in normalized:
+    if key == 'unsw_nb15':
         return 'label', 0, ['id', 'attack_cat']
-    if 'ton_iot' in normalized:
+    if key == 'ton_iot':
         return 'label', 0, ['type', 'ts', 'src_ip', 'src_port', 'dst_ip', 'dst_port']
-    if 'cicids2017' in filename_lower:
+    if key == 'cicids2017':
         return 'Label', 'BENIGN', ['Destination Port']
-    if 'cicids2019' in filename_lower:
+    if key == 'cicids2019':
         return 'Label', 'BENIGN', ['Unnamed: 0', 'Flow ID', 'Source IP', 'Source Port',
                                    'Destination IP', 'Destination Port', 'Timestamp', 'SimillarHTTP']
-    if 'ciciot2023' in filename_lower:
+    if key == 'ciciot2023':
         return 'label', 'BenignTraffic', ['Protocol Type', 'HTTP', 'HTTPS', 'DNS', 'Telnet', 'SMTP', 'SSH',
                                           'IRC', 'TCP', 'UDP', 'DHCP', 'ARP', 'ICMP', 'IPv', 'LLC']
-    if 'edge2022' in filename_lower:
+    if key == 'edge2022':
         return 'Attack_type', 'Normal', [
             'frame.time', 'ip.src_host', 'ip.dst_host', 'arp.src.proto_ipv4', 'arp.dst.proto_ipv4', 'tcp.srcport',
             'tcp.dstport', 'udp.port', 'http.tls_port', 'tcp.options', 'http.file_data', 'tcp.payload', 'mqtt.msg',
             'http.request.uri.query', 'http.request.full_uri', 'icmp.transmit_timestamp', 'Attack_label']
-    if 'ics-d1' in filename_lower:
+    if key == 'ics-d1':
         return 'marker', 'Natural', []
-    if 'ics-d2' in filename_lower:
+    if key == 'ics-d2':
         return 'Label', 'Good', []
-    if 'ics-d3' in filename_lower:
+    if key == 'ics-d3':
         return 'result', 0, ['time']
     raise ValueError(filename)
 
 
 def get_attack_column(filename):
     """Column with the attack type when it is not the label column itself (used by --keep-attack-type)."""
-    normalized = filename.lower().replace('-', '_')
-    if 'unsw_nb15' in normalized:
-        return 'attack_cat'
-    if 'ton_iot' in normalized:
-        return 'type'
-    return None
+    try:
+        key = dataset_key(filename)
+    except ValueError:
+        return None
+    return {'unsw_nb15': 'attack_cat', 'ton_iot': 'type'}.get(key)
 
 
 def is_benign(labels, benign):
