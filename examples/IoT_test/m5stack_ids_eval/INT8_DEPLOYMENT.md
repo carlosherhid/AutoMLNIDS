@@ -44,6 +44,19 @@ its own figures.
 
 ## Run it
 
+0. Prepare the input files from the test split of the dataset (`data/test.csv`, written by `dataset_creator.py`), from the `m5stack_ids_eval` folder:
+
+```
+python prepare_test_for_device.py                                              # data/test_device.csv: raw Min-Max rows (device_bench)
+python prepare_test_for_device.py --rescale                                    # data/test_device_scaled.csv: full test set, near-zero rescaling applied
+python prepare_test_for_device.py --rescale --rows 100  --output data/test_device_scaled_100.csv
+python prepare_test_for_device.py --rescale --rows 1000 --output data/test_device_scaled_1000.csv
+```
+
+   The two sketches of this page (`arduino_m5_ids_normal_exp6`, `arduino_m5_ids_int8`) expect the features **already rescaled** (Equation 2: `x' = 1e6 * x` if `|x| < 1e-6`, the
+   input of the network of Experiment 4): give them the `test_device_scaled*` files, and the same file to `export_qat_int8.py --check_csv`. The sketches of `device_bench/` rescale
+   on the board and take the raw `test_device.csv`. A raw file sent to a sketch that does not rescale makes it classify inputs the network was not trained on, without any error.
+   `--rescale` computes Equation 2 in float32, like the firmware and `device_bench/reference_predictions.py` (a test compares them), and never writes over the raw file.
 1. Export the header (`export_qat_int8.py`, above) into `arduino_m5_ids_int8/`, and copy that folder (sketch + header) next to `arduino_m5_ids_normal_exp6/`.
 2. Open `arduino_m5_ids_int8/arduino_m5_ids_int8.ino` in the Arduino IDE (same board and settings as the FP32
    sketch), compile and upload. Keep the lines that report program storage and global variables.
@@ -57,8 +70,8 @@ python run_serial_eval.py --port <PORT> --input_csv data/test_device_scaled_1000
 The full test set, with accuracy, recall, FPR and the latency distribution, is evaluated with the scripts of
 `device_bench/` (see its README).
 
-The `test_device_scaled_*` files are the same samples used for the FP32 firmware (features already rescaled on the
-host, label in the last column), so both models see identical inputs.
+The `test_device_scaled_*` files are the first 100 and 1000 rows of the rescaled test set (features already rescaled on the
+host, label in the last column); the FP32 firmware reads the same files, so both models see identical inputs.
 
 NOTE: the note on QAT engines. Do not use `--engine` values other than `onednn` for the reference check on a CPU
 without VNNI: the default `x86` engine falls back to fbgemm there and saturates (a QAT checkpoint dropped from

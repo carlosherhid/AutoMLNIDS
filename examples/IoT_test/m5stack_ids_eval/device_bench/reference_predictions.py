@@ -19,12 +19,7 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 sys.path.insert(0, str(ROOT))
 import export_qat_int8 as ex  # noqa: E402
-
-
-def rescale_f32(x):
-    """Equation 2 in float32, as in the firmware: x' = 1e6 * x if |x| < 1e-6."""
-    x = x.astype(np.float32)
-    return np.where(np.abs(x) < np.float32(1e-6), x * np.float32(1e6), x).astype(np.float32)
+from prepare_test_for_device import rescale_f32  # noqa: E402,F401  (Equation 2 in float32, the same function that writes the rescaled files)
 
 
 def load_fp32(state):

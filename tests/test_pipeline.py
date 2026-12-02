@@ -1272,6 +1272,62 @@ class RankingTests(unittest.TestCase):
         self.assertEqual(sorted(scores), sorted(X.columns))
 
 
+class DeviceInputTests(unittest.TestCase):
+    """prepare_test_for_device.py writes the CSV the board scripts read; with --rescale it applies Equation 2 as the firmware and the reference do."""
+
+    RAW = [[0, 0.0, 5e-7, 0.5, 1e-7], [1, 2e-6, 1.0, 3.3e-12, 0.25], [2, 9.9e-7, 1e-6, 0.123456789, 0.0], [3, 0.3, 4.4e-8, 0.7, 1.0]]
+
+    def setUp(self):
+        self.folder = tempfile.mkdtemp()
+        os.makedirs(os.path.join(self.folder, 'data'))
+        pd.DataFrame(self.RAW, columns=['ID', 'a', 'b', 'c', 'd']).assign(Label=[0, 1, 0, 1]).to_csv(os.path.join(self.folder, 'data', 'test.csv'), index=False)
+
+    def prepare(self, *options):
+        return run([sys.executable, DEVICE / 'prepare_test_for_device.py', *options], cwd=self.folder)
+
+    def path(self, name):
+        return os.path.join(self.folder, 'data', name)
+
+    def read(self, name):
+        return pd.read_csv(self.path(name), header=None)
+
+    def test_without_options_the_rows_are_written_as_they_are(self):
+        result = self.prepare()
+        self.assertEqual(result.returncode, 0, result.stderr[-600:])
+        self.assertIn('Written: data/test_device.csv', result.stdout)
+        expected = pd.read_csv(self.path('test.csv')).drop(columns=['ID'])        # what the script did before it had options
+        with open(self.path('test_device.csv'), newline='') as handle:
+            self.assertEqual(handle.read(), expected.to_csv(index=False, header=False))
+
+    def test_rescale_applies_equation_2_in_float32_and_agrees_with_the_reference(self):
+        reference = load_device_bench('reference_predictions')
+        result = self.prepare('--rescale')
+        self.assertEqual(result.returncode, 0, result.stderr[-600:])
+        features = np.array([row[1:] for row in self.RAW], dtype=np.float32)
+        expected = np.where(np.abs(features) < np.float32(1e-6), features * np.float32(1e6), features)    # the firmware: fabsf(x) < 1e-6f ? x * 1e6f : x
+        written = self.read('test_device_scaled.csv')
+        values = written.iloc[:, :-1].values.astype(np.float32)
+        self.assertTrue(np.array_equal(values, expected))                                  # every float32 reads back exactly
+        self.assertTrue(np.array_equal(values, reference.rescale_f32(features)))
+        self.assertTrue((values[features >= 1e-6] == features[features >= 1e-6]).all())    # only the near-zero values change
+        self.assertFalse((values[features < 1e-6] == features[features < 1e-6]).all())
+        self.assertEqual(written.iloc[:, -1].tolist(), [0, 1, 0, 1])
+        self.assertFalse(os.path.exists(self.path('test_device.csv')))                      # the raw file is neither written nor touched
+
+    def test_rows_keep_the_first_rows_and_name_the_file(self):
+        result = self.prepare('--rescale', '--rows', '2')
+        self.assertEqual(result.returncode, 0, result.stderr[-600:])
+        self.assertEqual(self.read('test_device_scaled_2.csv').shape, (2, 5))
+        self.assertEqual(self.prepare('--rows', '3', '--output', 'data/three.csv').returncode, 0)
+        self.assertEqual(self.read('three.csv').shape, (3, 5))
+
+    def test_the_output_cannot_be_the_input(self):
+        result = self.prepare('--output', 'data/test.csv')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('would overwrite the input', result.stderr)
+        self.assertEqual(pd.read_csv(self.path('test.csv')).shape, (4, 6))
+
+
 class HeaderLiteralsTests(unittest.TestCase):
     """The headers of the firmware hold every float32 weight exactly, as a valid C literal."""
 

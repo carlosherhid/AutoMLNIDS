@@ -18,7 +18,7 @@ of the firmware loop is run on a few rows to check the exported layout (row-majo
 Usage:
     python export_qat_int8.py --qat_model <qat_checkpoint> \
         --output_header arduino_m5_ids_int8/exp6_qat_int8_model.h --model_name exp6_qat_int8 \
-        --check_csv <test_device_scaled.csv> --architecture_json <automl_model_summary.json>
+        --check_csv data/test_device_scaled.csv --architecture_json <automl_model_summary.json>
 The check CSV has the features (already preprocessed as the network was trained) and the label (last column), without header, as sent to
 the device. The checkpoint does not record its activation function and the firmware only implements ReLU: --architecture_json (see
 architecture_check.py) verifies it, or --assume_relu for a network known to be ReLU-only; without one of them the export stops.
@@ -183,7 +183,7 @@ def main():
     parser.add_argument('--qat_model', required=True)
     parser.add_argument('--output_header', required=True)
     parser.add_argument('--model_name', default='exp6_qat_int8')
-    parser.add_argument('--check_csv', default=None, help='device CSV (61 features + label, no header) used to check the export')
+    parser.add_argument('--check_csv', default=None, help='rescaled device CSV (features + label, no header; prepare_test_for_device.py --rescale) used to check the export')
     parser.add_argument('--engine', default='onednn', help='PyTorch engine for the reference predictions (an engine that does not saturate)')
     add_arguments(parser)
     args = parser.parse_args()
