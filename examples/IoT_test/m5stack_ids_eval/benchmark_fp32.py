@@ -60,7 +60,7 @@ def infer_layer_sizes_from_state_dict(state_dict):
 
 
 def load_model(model_path):
-    state_dict = torch.load(model_path, map_location="cpu")
+    state_dict = torch.load(model_path, map_location="cpu", weights_only=True)
     layer_sizes = infer_layer_sizes_from_state_dict(state_dict)
     model = CompactMLP(layer_sizes)
     model.load_state_dict(remap_state_dict_to_compact(state_dict), strict=True)

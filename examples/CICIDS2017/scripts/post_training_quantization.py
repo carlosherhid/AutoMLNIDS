@@ -94,7 +94,7 @@ def main():
     fp32_model = AutoReplicatedNN(architecture, input_feature_size)
     if args.normal_model_path:
         print(f'Loading pretrained FP32 model from {args.normal_model_path}')
-        fp32_model.load_state_dict(torch.load(args.normal_model_path, map_location='cpu'))
+        fp32_model.load_state_dict(torch.load(args.normal_model_path, map_location='cpu', weights_only=True))
         fp32_model.to(device)
     else:
         fp32_model.to(device)

@@ -191,7 +191,7 @@ def main():
     if args.engine in torch.backends.quantized.supported_engines:
         torch.backends.quantized.engine = args.engine
     print('reference engine:', torch.backends.quantized.engine)
-    state = torch.load(args.qat_model, map_location='cpu')
+    state = torch.load(args.qat_model, map_location='cpu', weights_only=False)  # a converted INT8 state dict holds packed quantized parameters, which weights_only=True cannot read: load only checkpoints you produced
     model, indices = load_quantized_model(state)
     params = extract_parameters(model, indices)
     verify(args, [layer['weight'].shape for layer in params['layers']])      # stops here, before anything is written, unless the network is ReLU-only

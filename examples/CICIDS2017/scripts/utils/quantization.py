@@ -148,7 +148,7 @@ def read_input_grid(int8_checkpoint_path):
     import os
     if not os.path.isfile(int8_checkpoint_path):
         return None
-    state = torch.load(int8_checkpoint_path, map_location='cpu', weights_only=False)
+    state = torch.load(int8_checkpoint_path, map_location='cpu', weights_only=False)  # a converted INT8 state dict holds packed quantized parameters, which weights_only=True cannot read: load only checkpoints you produced
     if 'quant.scale' not in state or 'quant.zero_point' not in state:
         return None
     return float(state['quant.scale'].reshape(-1)[0]), int(state['quant.zero_point'].reshape(-1)[0])

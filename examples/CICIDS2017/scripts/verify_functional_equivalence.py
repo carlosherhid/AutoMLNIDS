@@ -76,7 +76,7 @@ def main():
     # PyTorch replica side
     architecture, _, input_feature_size = get_model_architecture(predictor, X.shape[1])
     torch_model = AutoReplicatedNN(architecture, input_feature_size)
-    torch_model.load_state_dict(torch.load(args.normal_model_path, map_location='cpu'))
+    torch_model.load_state_dict(torch.load(args.normal_model_path, map_location='cpu', weights_only=True))
     torch_model.eval()
 
     replica_input = X.values

@@ -287,7 +287,7 @@ class ExporterTests(unittest.TestCase):
         import torch
         import export_qat_int8 as ex
         torch.backends.quantized.engine = 'onednn' if 'onednn' in torch.backends.quantized.supported_engines else 'qnnpack'
-        model, indices = ex.load_quantized_model(torch.load(self.checkpoint, map_location='cpu'))
+        model, indices = ex.load_quantized_model(torch.load(self.checkpoint, map_location='cpu', weights_only=False))
         params = ex.extract_parameters(model, indices)
         x = np.random.default_rng(5).random((500, 6)).astype(np.float32)
         with torch.no_grad():
@@ -1270,6 +1270,55 @@ class RankingTests(unittest.TestCase):
         self.assertIn('Label', seen['columns'])                                  # the predictor got the labels...
         self.assertNotIn('Label', X.columns)                                     # ...and the caller's frame did not change
         self.assertEqual(sorted(scores), sorted(X.columns))
+
+
+class CheckpointLoadingTests(unittest.TestCase):
+    """Every torch.load says whether it may unpickle arbitrary objects, and the FP32 state dicts are read without that."""
+
+    UNPICKLES = {'examples/CICIDS2017/scripts/build_tradeoff_table.py', 'examples/CICIDS2017/scripts/robustness_noise_eval.py',
+                 'examples/CICIDS2017/scripts/utils/quantization.py', 'examples/CICIDS2017/scripts/utils/cpu_loading.py',
+                 'examples/IoT_test/m5stack_ids_eval/device_bench/reference_predictions.py', 'examples/IoT_test/m5stack_ids_eval/export_qat_int8.py',
+                 'tests/test_pipeline.py'}      # the files that read a converted INT8 checkpoint or AutoGluon's own pickle
+
+    def torch_loads(self):
+        found = []
+        for folder, directories, files in os.walk(ROOT):
+            directories[:] = [name for name in directories if name not in ('.git', '__pycache__')]
+            for name in files:
+                if not name.endswith('.py'):
+                    continue
+                path = pathlib.Path(folder) / name
+                for node in ast.walk(ast.parse(path.read_text(encoding='utf-8'))):
+                    if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == 'load'
+                            and isinstance(node.func.value, ast.Name) and node.func.value.id == 'torch'):
+                        value = {keyword.arg: keyword.value for keyword in node.keywords}.get('weights_only')
+                        found.append((path.relative_to(ROOT).as_posix(), node.lineno, value.value if isinstance(value, ast.Constant) else None))
+        return found
+
+    def test_every_load_states_weights_only_and_only_the_int8_readers_turn_it_off(self):
+        loads = self.torch_loads()
+        self.assertGreater(len(loads), 12)
+        self.assertEqual([f'{path}:{line}' for path, line, value in loads if value is None], [], 'weights_only is not stated')
+        self.assertEqual(sorted({path for path, line, value in loads if value is False} - self.UNPICKLES), [],
+                         'a state dict of FP32 tensors must be loaded with weights_only=True')
+
+    def test_the_fp32_exporter_does_not_run_code_stored_in_a_checkpoint(self):
+        import torch
+        folder = tempfile.mkdtemp()
+        marker, model, header = os.path.join(folder, 'ran'), os.path.join(folder, 'evil.pth'), os.path.join(folder, 'evil.h')
+
+        class RunsCode:
+            def __reduce__(self):
+                return (pathlib.Path(marker).touch, ())         # harmless: only creates a file when the pickle is executed
+
+        torch.save({'main_block.0.weight': RunsCode()}, model)
+        torch.load(model, map_location='cpu', weights_only=False)
+        self.assertTrue(os.path.exists(marker), 'control: an unrestricted load runs the code')
+        os.remove(marker)
+        result = run([sys.executable, DEVICE / 'export_mlp_to_header.py', '--model_path', model, '--output_header', header, '--model_name', 'net', '--assume_relu'])
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(os.path.exists(marker))
+        self.assertFalse(os.path.exists(header))
 
 
 class DependenciesTests(unittest.TestCase):

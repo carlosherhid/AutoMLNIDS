@@ -60,13 +60,13 @@ def main():
     x = rescale_f32(df.iloc[:, :-1].values.astype(np.float32))
     y = df.iloc[:, -1].values.astype(int)
 
-    fp32 = load_fp32(torch.load(args.fp32, map_location='cpu'))
+    fp32 = load_fp32(torch.load(args.fp32, map_location='cpu', weights_only=True))
     with torch.no_grad():
         p_fp32 = np.concatenate([fp32(torch.tensor(x[i:i + 8192])).argmax(1).numpy() for i in range(0, len(x), 8192)])
 
     if 'onednn' in torch.backends.quantized.supported_engines:
         torch.backends.quantized.engine = 'onednn'
-    model, indices = ex.load_quantized_model(torch.load(args.qat, map_location='cpu'))
+    model, indices = ex.load_quantized_model(torch.load(args.qat, map_location='cpu', weights_only=False))  # a converted INT8 state dict holds packed quantized parameters, which weights_only=True cannot read: load only checkpoints you produced
     params = ex.extract_parameters(model, indices)
     p_int8 = np.concatenate([ex.emulate(params, x[i:i + 8192]).argmax(1) for i in range(0, len(x), 8192)])
 

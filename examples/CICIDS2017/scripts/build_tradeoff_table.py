@@ -91,10 +91,10 @@ def try_load_checkpoint(path, kind, architecture, input_feature_size):
         return None
     base = AutoReplicatedNN(architecture, input_feature_size)
     if kind == 'normal':
-        base.load_state_dict(torch.load(path, map_location='cpu'))
+        base.load_state_dict(torch.load(path, map_location='cpu', weights_only=True))
         base.eval()
         return base
-    state = torch.load(path, map_location='cpu')
+    state = torch.load(path, map_location='cpu', weights_only=False)  # a converted INT8 state dict holds packed quantized parameters, which weights_only=True cannot read: load only checkpoints you produced
     float_first = is_float_first_layer(state, base.main_block)
     wrapper = FloatFirstLayerWrapper(base) if float_first else QATWrapper(base)
     wrapper.qconfig = torch.quantization.get_default_qat_qconfig('qnnpack')

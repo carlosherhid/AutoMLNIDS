@@ -7,6 +7,7 @@ import torch
 
 
 def _load_from_bytes(b):
+    # the bytes are what AutoGluon's own pickle of one of its networks stored, which holds more than tensors (loading a predictor unpickles it anyway)
     return torch.load(io.BytesIO(b), map_location='cpu', weights_only=False)
 
 

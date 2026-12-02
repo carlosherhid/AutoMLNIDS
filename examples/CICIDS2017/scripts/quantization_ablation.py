@@ -119,7 +119,7 @@ def main():
             architecture, _, input_feature_size = get_model_architecture(predictor, len(train_data.columns) - 2)
 
             model = AutoReplicatedNN(architecture, input_feature_size)
-            model.load_state_dict(torch.load(fp32_path, map_location='cpu', weights_only=False))
+            model.load_state_dict(torch.load(fp32_path, map_location='cpu', weights_only=True))
             model.eval()
 
             grid = read_input_grid(os.path.join(args.models_dir, f'qat_pytorch_model_exp{run}.pth'))

@@ -60,6 +60,10 @@ AutoGluon needs a small patch to run the hyperparameter search, see
 [`examples/CICIDS2017/scripts/patches/README.md`](examples/CICIDS2017/scripts/patches/README.md). To run on a SLURM GPU
 cluster, see [`cluster/README.md`](cluster/README.md).
 
+**Files you did not produce.** Some of the files these scripts read are Python pickles, which can run code when they are loaded: the quantized (INT8) checkpoints,
+whose packed parameters `torch.load(..., weights_only=True)` cannot read, and the AutoGluon predictors (`TabularPredictor.load` unpickles them). Load only checkpoints
+and predictors that you trained yourself or that come from a source you trust. The FP32 checkpoints are plain state dicts and are loaded with `weights_only=True`.
+
 ## Tests
 
 ```bash

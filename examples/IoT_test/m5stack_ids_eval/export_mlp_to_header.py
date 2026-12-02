@@ -34,7 +34,7 @@ def main():
     args = parser.parse_args()
 
     model_path = Path(args.model_path)
-    state_dict = torch.load(model_path, map_location="cpu")
+    state_dict = torch.load(model_path, map_location="cpu", weights_only=True)
 
     if not isinstance(state_dict, dict):
         raise ValueError("The .pth file does not contain a standard state_dict.")

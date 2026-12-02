@@ -27,7 +27,7 @@ from utils.cpu_loading import allow_cpu_loading
 
 def load_normal(path, architecture, input_feature_size):
     model = AutoReplicatedNN(architecture, input_feature_size)
-    model.load_state_dict(torch.load(path, map_location='cpu'))
+    model.load_state_dict(torch.load(path, map_location='cpu', weights_only=True))
     model.eval()
     return model
 
@@ -38,7 +38,7 @@ def load_qat(path, architecture, input_feature_size):
     wrapper.qconfig = torch.quantization.get_default_qat_qconfig('qnnpack')
     torch.quantization.prepare_qat(wrapper, inplace=True)  # requires model.training == True
     wrapper = torch.quantization.convert(wrapper.eval())
-    wrapper.load_state_dict(torch.load(path, map_location='cpu'))
+    wrapper.load_state_dict(torch.load(path, map_location='cpu', weights_only=False))  # a converted INT8 state dict holds packed quantized parameters, which weights_only=True cannot read: load only checkpoints you produced
     wrapper.eval()
     return wrapper
 
