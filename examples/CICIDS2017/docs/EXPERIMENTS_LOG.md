@@ -99,6 +99,24 @@ python scripts/automl_model_search.py search --directory <data>/balanced_binary/
 The predictor is trained on `split_0` (`split_0/automl_search`); the other seeds reuse its architecture, and the accuracy of
 the AutoGluon model itself is evaluated only on `split_0`.
 
+**Limitation: one architecture search, overlapping splits.** The five splits of a dataset are re-partitions of the same deduplicated pool, so the test rows of
+splits 1-4 are not new data for the architecture, which was fitted on the training rows of `split_0` and tuned on its validation rows (the test rows are only
+read afterwards, to report accuracies). Share of the test rows of splits 1-4 that were training or validation rows of `split_0`: 62 % in UNSW_NB15 (on the
+splits of the cluster), 47 % in TON_IoT (on a local re-creation of its single file) and about 42 % in CICIDS2017_improved (computed from the sizes of the pool
+and the sampling procedure, not measured). Two test sets share about 13 % (UNSW_NB15) and 10 % (TON_IoT) of their rows, and 50 % and 37 % of the test rows of a
+split are training rows of another split. These overlaps were measured with a one-off script that is not part of this repository. Only the architecture is
+reused: every seed trains its own weights from scratch on its own split, and the test rows of a split are disjoint from its own training and validation rows by
+construction (the tests check it on synthetic data).
+
+What the results show about its effect: the gap between the validation and the test accuracy of the FP32 model of seed 0 (the split of the search) minus the mean
+of the other four seeds, in the seven experiments of the main protocol (`compressed_models_consistent_frozenval`), is +0.29 pp in UNSW_NB15 (+0.17 to +0.45 pp,
+positive in all seven; the standard deviation of that gap among the other seeds is about 0.25 pp), -0.12 pp in TON_IoT (-0.44 to +0.27 pp) and +0.006 pp in
+CICIDS2017_improved (-0.015 to +0.018 pp). The seven experiments reuse the same splits, so their values are not independent. As the same splits and the same
+architecture serve every experiment of a dataset, the effect is expected to be alike in all of them and to cancel in the comparisons between experiments and in
+the FP32 - INT8 cost; the absolute accuracies of splits 1-4 are those of an architecture chosen with part of their test rows in sight. Not done: a search on a
+split disjoint from the five test sets, one search per split, and an evaluation of the five seeds restricted to the test rows that `split_0` never used for
+training or validation.
+
 AutoGluon receives the same Min-Max-scaled files as the replica, but its neural network (`NN_TORCH`) applies its own preprocessing before the first layer: a StandardScaler on the continuous features and a QuantileTransformer on those whose absolute skewness exceeds `proc.skew_threshold` (set to 100 in `automl_model_search.py`). This was read in the source of AutoGluon 0.8.2; the 1.6.2 of the cluster has not been checked. The replica of Experiments 1-3 sees only the Min-Max values, so the two do not see the same input, and a lower accuracy of the replica cannot be attributed to the architecture alone. The replica with AutoGluon's preprocessing has not been tried.
 
 ## 3. Feature selection (input of Experiment 5)

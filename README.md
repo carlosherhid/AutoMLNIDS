@@ -101,6 +101,12 @@ Experiments 1-4 and 6-8. The original protocol (BatchNorm-free replica, QAT from
 `CICIDS2017_improved` and `TON_IoT`, and the main protocol with the default weight quantizer is the reference of the sensitivity analysis of the quantizer.
 The commands are in `examples/CICIDS2017/docs/EXPERIMENTS_LOG.md` and `cluster/README.md`.
 
+**Splits and architecture search.** The AutoGluon architecture of each dataset was searched once, on `split_0`, and the five splits are re-partitions of the same
+deduplicated pool: 62 % (UNSW_NB15), 47 % (TON_IoT) and about 42 % (CICIDS2017_improved, estimated) of the test rows of splits 1-4 were training or validation
+rows of `split_0`. Only the architecture is shared (every seed trains its own weights). The validation-test gap of seed 0 exceeds that of the other seeds by 0.29 pp
+on average in UNSW_NB15 and by nothing measurable in the other two datasets. The limitation, with the figures and what has not been done (a search on rows disjoint
+from all test sets, an evaluation restricted to the rows `split_0` never used), is in section 2 of `examples/CICIDS2017/docs/EXPERIMENTS_LOG.md`.
+
 ## License
 
 The code, documentation and firmware sources are released under the [MIT License](LICENSE). The datasets are not part of this repository and keep the terms of their
