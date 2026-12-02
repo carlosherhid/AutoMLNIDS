@@ -1410,6 +1410,43 @@ class DeviceRunAnalysisTests(unittest.TestCase):
         self.assertEqual(load_device_bench('run_device_eval').make_summary(1, 1, 0, 1.0, 9600, 'x.csv')['resumed_from_row'], 0)
 
 
+class CollapsePairsTests(unittest.TestCase):
+    """analyze_collapse_pairs.py: the pairs of one seed from several run directories share the split, so the tests are repeated with n = splits."""
+
+    @staticmethod
+    def write(folder, name, offsets):
+        directory = os.path.join(folder, name)
+        os.makedirs(directory)
+        fp32 = [99.0 + 0.1 * seed for seed in range(5)]
+        for experiment, drop in ((3, offsets[0]), (4, offsets[1])):
+            pd.DataFrame({'seed': range(5), 'normal_test_accuracy': fp32, 'qat_test_accuracy': [value - drop for value in fp32]}).to_csv(
+                os.path.join(directory, f'multiseed_exp{experiment}_results.csv'), index=False)
+        return directory
+
+    def analysis(self, *directories):
+        result = run([sys.executable, SCRIPTS / 'analyze_collapse_pairs.py', '--dirs', *directories, '--naive', '3', '--treated', '4'])
+        self.assertEqual(result.returncode, 0, result.stderr[-800:])
+        return result.stdout
+
+    def test_pairs_that_share_a_split_are_reported_and_the_tests_are_repeated_per_seed(self):
+        from scipy import stats
+        folder = tempfile.mkdtemp()
+        out = self.analysis(self.write(folder, 'compressed_models_t4', (10.0, 0.1)), self.write(folder, 'compressed_models_t6', (10.0, 0.1)))
+        self.assertIn('10 pairs from 2 run directories', out)
+        self.assertIn('5 distinct seeds, i.e. distinct data splits', out)
+        self.assertIn('NOTE: the pairs of one seed from different run directories share the data split', out)
+        self.assertIn('discordant pairs: naive-only 10, treated-only 0', out)                      # the analysis of the pairs, as before
+        self.assertIn(f'exact McNemar one-sided p = {stats.binomtest(10, 10, 0.5, alternative="greater").pvalue:.4f}', out)
+        self.assertIn(f'per seed (pairs of a seed averaged, n = 5 splits)', out)
+        self.assertIn(f'exact McNemar one-sided p = {stats.binomtest(5, 5, 0.5, alternative="greater").pvalue:.4f}', out)    # 1/32, not 1/1024
+
+    def test_a_single_run_directory_has_no_shared_splits(self):
+        out = self.analysis(self.write(tempfile.mkdtemp(), 'compressed_models', (10.0, 0.1)))
+        self.assertIn('5 pairs from 1 run directories', out)
+        self.assertNotIn('NOTE:', out)
+        self.assertIn('per seed (pairs of a seed averaged, n = 5 splits)', out)
+
+
 class DatasetDetectionTests(unittest.TestCase):
     """dataset_creator.py recognises the dataset by the nearest component of the path of its data directory."""
 
