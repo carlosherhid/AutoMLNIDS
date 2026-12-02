@@ -1,12 +1,13 @@
 """
-Precision / recall (TPR) / FPR / F1 for the multi-seed checkpoints of Experiments 1-5, evaluated on the test set of each
+Precision / recall (TPR) / FPR / F1 for the multi-seed checkpoints of Experiments 1-4 (--experiments), evaluated on the test set of each
 seed's own split. The logs already carry these metrics for the engine the models were trained with; this script re-evaluates the
 checkpoints, which is how a different quantized engine is compared (--engine).
 Usage:
     python scripts/evaluate_checkpoint_metrics.py --predictor_path <predictor_dir> \
         --data_dir_template "<data>/balanced_binary/split_{seed}" --logs_dir <logs_dir> \
-        --important_features_file <features_file> \
-        --output_csv <output_csv> [--engine onednn]
+        --output_csv <output_csv> [--engine onednn] [--experiments 1 2 3 4]
+    (--important_features_file <features_file> is needed only for Experiment 5, which is retired). An experiment without results in --logs_dir is
+    skipped with a warning. The output file must not exist.
 """
 import argparse
 import os
@@ -27,8 +28,19 @@ from utils.quantization import DEFAULT_ENGINE, set_quantized_engine  # noqa: E40
 from utils.experiments import EXPERIMENTS, PAPER_EXPERIMENTS, RESCALES, SELECTS_FEATURES  # noqa: E402
 from utils.cpu_loading import allow_cpu_loading  # noqa: E402
 
-# experiment -> (paper label, rescale near-zero, select features)
-CHECKED = {base: (EXPERIMENTS[base][0], base in RESCALES, base in SELECTS_FEATURES) for base in PAPER_EXPERIMENTS}
+# experiments this script can score: the input is the one of the CSVs, rescaled near zero or with the features selected (not an alternative representation)
+SUPPORTED = [base for base, (_, _, flags) in EXPERIMENTS.items() if '--preprocess' not in flags.split()]
+
+
+def available_experiments(logs_dir, bases):
+    """The experiments of `bases` that have results (multiseed_exp<N>_results.csv) in `logs_dir`; the others are reported and skipped."""
+    found = []
+    for base in bases:
+        if os.path.exists(os.path.join(logs_dir, f'multiseed_exp{base}_results.csv')):
+            found.append(base)
+        else:
+            print(f'WARNING: no results of experiment {base} in {logs_dir}: skipped')
+    return found
 
 
 def load_test_features(data_dir, rescale, selected_features_file, scale_factor):
@@ -52,7 +64,8 @@ def main():
     parser.add_argument('--data_dir', type=str, default=None, help='one split used by every seed')
     parser.add_argument('--data_dir_template', type=str, default=None, help='one split per seed, e.g. <data>/balanced_binary/split_{seed}')
     parser.add_argument('--logs_dir', type=str, required=True, help='compressed_models/ with the checkpoints and multiseed CSVs')
-    parser.add_argument('--important_features_file', type=str, required=True)
+    parser.add_argument('--important_features_file', type=str, default=None, help='needed only for Experiment 5 (retired)')
+    parser.add_argument('--experiments', type=int, nargs='+', default=list(PAPER_EXPERIMENTS), choices=SUPPORTED)
     parser.add_argument('--output_csv', type=str, required=True)
     parser.add_argument('--seeds', type=int, nargs='+', default=[0, 1, 2, 3, 4])
     parser.add_argument('--scale_factor', type=float, default=1e6)
@@ -61,6 +74,13 @@ def main():
     args = parser.parse_args()
     if (args.data_dir is None) == (args.data_dir_template is None):
         parser.error('give exactly one of --data_dir and --data_dir_template')
+    if any(base in SELECTS_FEATURES for base in args.experiments) and not args.important_features_file:
+        parser.error('Experiment 5 selects features: give --important_features_file')
+    if os.path.exists(args.output_csv):
+        parser.error(f'{args.output_csv} already exists: nothing is overwritten')
+    bases = available_experiments(args.logs_dir, args.experiments)
+    if not bases:
+        parser.error(f'none of the experiments {args.experiments} has results in {args.logs_dir}')
 
     def data_dir_of(seed):
         return args.data_dir_template.format(seed=seed) if args.data_dir_template else args.data_dir
@@ -75,7 +95,8 @@ def main():
     architecture, _, input_feature_size = get_model_architecture(predictor, n_features)
 
     rows, mismatches = [], 0
-    for base, (paper_name, rescale, select) in CHECKED.items():
+    for base in bases:
+        paper_name, rescale, select = EXPERIMENTS[base][0], base in RESCALES, base in SELECTS_FEATURES
         logged = pd.read_csv(os.path.join(args.logs_dir, f'multiseed_exp{base}_results.csv')).set_index('seed')
 
         for seed in args.seeds:

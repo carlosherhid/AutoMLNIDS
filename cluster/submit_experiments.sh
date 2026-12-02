@@ -10,8 +10,8 @@
 #
 # What is submitted (names of the experiments: examples/CICIDS2017/scripts/utils/experiments.py):
 #   <tag>-rank, <tag>-select   feature ranking by sequential backward elimination on split_0, and the list of kept features
-#   <tag>-exp1 ... <tag>-exp8  Experiments 1-5 of the paper and the three alternative input representations (6-8), each over
-#                              the seeds, seed i trained and tested on split_i (run_multiseed.py --experiment N)
+#   <tag>-exp<N>               the experiments of the study (1-4 and the alternative input representations 6-8; Experiment 5 is retired
+#                              and has to be asked for), each over the seeds, seed i trained and tested on split_i (run_multiseed.py --experiment N)
 #   <tag>-base-s<i>            Random Forest, Logistic Regression and XGBoost on split_i
 #   <tag>-analyses             PTQ, AutoGluon/replica agreement, noise, input resolution, size and latency, quantized engines
 #   <tag>-sweep                Experiment 4 for a range of rescaling factors
@@ -19,7 +19,7 @@
 # Options:
 #   --after JOBID[:JOBID...]   jobs that must finish OK first (normally the AutoML search); the checks of the splits and of the
 #                              predictor are then skipped, because those jobs create them
-#   --experiments "1 2 3 4 5 6 7 8"   which experiments to run (Experiment 5 needs the ranking and selection jobs)
+#   --experiments "1 2 3 4 6 7 8"   which experiments to run (the default; Experiment 5, retired, needs the ranking and selection jobs)
 #   --seeds "0 1 2 3 4"        seeds; seed i uses split_i and training seed i
 #   --epochs 100               epochs of every training run (also of the rescaling-factor sweep); small values are for smoke tests
 #   --sweep-factors "1e2 ..."  factors of the sweep (default: 1e2 ... 1e8)
@@ -65,7 +65,7 @@ fi
 DATASET="$1"; shift
 
 PROJECT_DIR="${PROJECT_DIR:-$HOME/automl_nids}"
-EXPERIMENTS="1 2 3 4 5 6 7 8"
+EXPERIMENTS="1 2 3 4 6 7 8"
 SEEDS="0 1 2 3 4"
 EPOCHS=100
 SWEEP_FACTORS=""
@@ -222,8 +222,7 @@ fi
 
 # --- analyses that need the trained models (after all the experiments of this run)
 if [[ $ANALYSES -eq 1 && ${#EXP_JOBS[@]} -gt 0 ]]; then
-  stages="ptq equivalence noise resolution tradeoff"
-  wants 5 && stages="$stages engines"      # the engine comparison also re-evaluates Experiment 5
+  stages="ptq equivalence noise resolution tradeoff engines"
   id="$(submit "$ATAG-analyses" "$(join "${EXP_JOBS[@]}")" "${NO_GPU[@]}" --cpus-per-task="$THREADS" --mem=32G --export="$ENV_TRAIN" -- \
         "$SCRIPTS/run_analyses.py" --data_root "$BASE" --seeds $SEEDS --stages $stages ${BN_OPTS[@]+"${BN_OPTS[@]}"})"
   echo "$ATAG-analyses -> job $id"

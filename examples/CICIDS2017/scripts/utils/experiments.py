@@ -51,8 +51,9 @@ EXPERIMENTS = {
          '--normal --qat --disable_early_stopping --activation_observer histogram'),
 }
 
-# Experiment 5 (feature selection) is still produced for reproducibility, but it is not reported in the paper.
-PAPER_EXPERIMENTS = (1, 2, 3, 4, 5)
+# Experiment 5 (feature selection) is implemented but retired from the study and not reported: the analyses cover Experiments 1-4 by default (those
+# that read the checkpoints of the other experiments take them with --experiments).
+PAPER_EXPERIMENTS = (1, 2, 3, 4)
 SELECTS_FEATURES = (5,)
 RESCALES = (4, 5, 10, 12)
 

@@ -129,8 +129,8 @@ sbatch --job-name=unsw-exp1 --cpus-per-task=6 --export=ALL,OMP_NUM_THREADS=6 cod
   --experiment 1 --seeds 0 1 2 3 4
 ```
 
-`--experiment N` selects one of the numbered experiments of `examples/CICIDS2017/scripts/utils/experiments.py` (1-5: the
-experiments of the paper; 6-8: the alternative input representations).
+`--experiment N` selects one of the numbered experiments of `examples/CICIDS2017/scripts/utils/experiments.py` (1-4: the
+experiments of the paper, and 5, retired; 6-8: the alternative input representations).
 
 The AutoGluon predictor is trained on `split_0`, so its own accuracy is evaluated only there (`run_multiseed.py` adds
 `--skip_autogluon_eval` for the other seeds).

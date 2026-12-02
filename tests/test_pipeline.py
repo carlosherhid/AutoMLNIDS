@@ -1410,6 +1410,43 @@ class DeviceRunAnalysisTests(unittest.TestCase):
         self.assertEqual(load_device_bench('run_device_eval').make_summary(1, 1, 0, 1.0, 9600, 'x.csv')['resumed_from_row'], 0)
 
 
+class RetiredExperimentTests(unittest.TestCase):
+    """Experiment 5 is implemented but retired: nothing that runs by default needs it, and a missing experiment does not lose the others."""
+
+    def test_the_reported_experiments_do_not_include_the_retired_one(self):
+        from utils.experiments import EXPERIMENTS, PAPER_EXPERIMENTS, SELECTS_FEATURES
+        self.assertEqual(PAPER_EXPERIMENTS, (1, 2, 3, 4))
+        self.assertIn(5, EXPERIMENTS)
+        self.assertEqual(SELECTS_FEATURES, (5,))
+
+    @unittest.skipUnless(shutil.which('bash'), 'bash is not available')
+    def test_the_cluster_script_runs_by_default_the_experiments_of_the_study(self):
+        script = 'cluster/submit_experiments.sh'
+        if subprocess.run(['bash', '-n', script], cwd=ROOT, capture_output=True).returncode != 0:
+            self.skipTest('this bash cannot read the script')
+        result = subprocess.run(['bash', script, 'TON_IoT', '--dry-run'], cwd=ROOT, capture_output=True, text=True,
+                                env=dict(os.environ, PROJECT_DIR='/p/automl_nids'))
+        text = result.stdout + result.stderr
+        self.assertEqual(result.returncode, 0, text[-400:])
+        for n in (1, 2, 3, 4, 6, 7, 8):
+            self.assertIn(f'--job-name=ton-exp{n} ', text)
+        self.assertNotIn('--job-name=ton-exp5 ', text)
+        self.assertNotIn('-rank', text)                                                  # no feature ranking without Experiment 5
+        self.assertIn('--stages ptq equivalence noise resolution tradeoff engines', text)
+
+    def test_an_experiment_without_results_is_skipped_and_reported(self):
+        import contextlib
+        import io
+        available, = functions_of('evaluate_checkpoint_metrics.py', 'available_experiments', os=os)
+        folder = tempfile.mkdtemp()
+        for n in (1, 2):
+            open(os.path.join(folder, f'multiseed_exp{n}_results.csv'), 'w').close()
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            self.assertEqual(available(folder, [1, 2, 3, 4, 5]), [1, 2])
+        self.assertEqual(output.getvalue().count('WARNING: no results of experiment'), 3)
+
+
 class DefinitionTests(unittest.TestCase):
     def test_experiment_numbers_round_trip(self):
         from utils.experiments import EXPERIMENTS, experiment_number, split_experiment_number

@@ -191,8 +191,8 @@ python scripts/run_analyses.py --data_root <data>/balanced_binary --stages sweep
 | `equivalence` | prediction agreement between the AutoGluon model and the FP32 replica of Experiment 3 (the replica receives the Min-Max data; AutoGluon's network applies its own preprocessing on top of it, see Section 2), seed 0 | `verify_functional_equivalence.py` |
 | `noise` | Experiment 4, seed 0, under Gaussian input noise; `--noise_seeds 0 1 2 3 4` runs it for each seed on its own split, in `noise/seed_<s>/` | `robustness_noise_eval.py` |
 | `resolution` | resolution that survives 8-bit input quantization, per input representation | `input_resolution_diagnostic.py` |
-| `tradeoff` | size and single-thread latency of the seed-0 model of Experiments 1-5 | `build_tradeoff_table.py` |
-| `engines` | the checkpoints of Experiments 1-5 re-evaluated with the `x86`, `onednn` and `qnnpack` engines | `evaluate_checkpoint_metrics.py` |
+| `tradeoff` | size and single-thread latency of the seed-0 model of Experiments 1-4 | `build_tradeoff_table.py` |
+| `engines` | the checkpoints of Experiments 1-4 re-evaluated with the `x86`, `onednn` and `qnnpack` engines (an experiment without results is skipped; `--experiments` selects others) | `evaluate_checkpoint_metrics.py` |
 | `sweep` | Experiment 4 for rescaling factors from 1e2 to 1e8 (seed 0, `split_0`); `--sweep_seeds 0 1 2 3 4` runs it for each seed on its own split, in `scale_sweep/seed_<s>/`, and `--keep_batchnorm --consistent_weight_quantizer` give it the main protocol | `scale_factor_sweep.py` |
 
 A stage whose log already exists is not run again (nothing is overwritten); use another `--out_dir` or move the log away. `post_training_quantization.py` prints precision, recall, FPR and F1 of the FP32 and of the quantized model next to the accuracy.
