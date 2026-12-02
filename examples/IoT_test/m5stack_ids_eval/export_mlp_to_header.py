@@ -4,6 +4,7 @@ from pathlib import Path
 import torch
 
 from architecture_check import FP32_MAX_LAYERS, add_arguments, verify
+from c_literals import c_float
 
 
 def extract_layer_index(key: str):
@@ -20,7 +21,7 @@ def extract_layer_index(key: str):
 
 def tensor_to_c_array(t, name):
     flat = t.detach().cpu().numpy().reshape(-1)
-    values = ", ".join(f"{x:.8f}f" for x in flat)
+    values = ", ".join(c_float(x) for x in flat)
     return f"static const float {name}[{len(flat)}] = {{{values}}};\n"
 
 

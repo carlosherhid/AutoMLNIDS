@@ -1225,6 +1225,43 @@ class AnalysisSeedTests(unittest.TestCase):
         self.assertEqual((commands, code), ([], 2))
 
 
+class HeaderLiteralsTests(unittest.TestCase):
+    """The headers of the firmware hold every float32 weight exactly, as a valid C literal."""
+
+    LITERAL = r'-?\d+(\.\d+)?(e[+-]?\d+)?f'
+
+    def test_every_float32_reads_back_exactly(self):
+        import re
+        import torch
+        import export_mlp_to_header as exporter
+        rng = np.random.default_rng(0)
+        weights = np.concatenate([rng.standard_normal(5000) * 0.1, rng.standard_normal(500) * 1e-4, [0.0, 1.0, -2.0, 3.0, 1e-30, 1e30, 3.4e38, 1.2e-38]])
+        weights = weights.astype(np.float32)
+        text = exporter.tensor_to_c_array(torch.from_numpy(weights), 'net_w_0')
+        self.assertTrue(text.startswith(f'static const float net_w_0[{len(weights)}] = {{') and text.endswith('};\n'))
+        tokens = text[text.index('{') + 1:text.rindex('}')].split(', ')
+        self.assertEqual(len(tokens), len(weights))
+        self.assertTrue(all(re.fullmatch(self.LITERAL, token) for token in tokens), [t for t in tokens if not re.fullmatch(self.LITERAL, t)][:3])
+        back = np.array([np.float32(float(token[:-1])) for token in tokens])
+        self.assertTrue(np.array_equal(back, weights))             # with a fixed number of decimals ("%.8f") 44 % of the weights did not read back
+
+    def test_non_finite_values_are_refused(self):
+        from c_literals import c_float
+        for value in (float('nan'), float('inf')):
+            with self.assertRaises(ValueError):
+                c_float(value)
+
+    def test_the_int8_header_writes_integers_as_valid_literals(self):
+        import export_qat_int8 as ex
+        layer = {'weight': np.zeros((2, 3), dtype=np.int8), 'bias_i32': np.zeros(2, dtype=np.int32), 'requant': np.float32(1.0), 'in_zp': 0, 'out_zp': 0}
+        path = os.path.join(tempfile.mkdtemp(), 'net.h')
+        ex.write_header({'layers': [layer], 'input_scale': np.float32(2.0), 'input_zp': 0}, path, 'net', 'test')
+        with open(path, encoding='utf-8') as handle:
+            text = handle.read()
+        self.assertIn('static const float net_input_scale = 2.0f;', text)
+        self.assertIn('static const float net_requant[1] = {1.0f};', text)
+
+
 class FirmwareLimitsTests(unittest.TestCase):
     """The exporters stop when the network does not fit in the firmware, even for a network that is assumed to be ReLU-only."""
 
