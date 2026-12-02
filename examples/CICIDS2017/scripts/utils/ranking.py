@@ -3,14 +3,11 @@ import functools
 import sys
 from typing import List
 
-import numpy as np
 import pandas as pd
 from autogluon.tabular import TabularPredictor
 from autogluon.tabular.models.tabular_nn.torch.tabular_nn_torch import \
     TabularNeuralNetTorchModel
 from multiprocess.pool import ThreadPool
-from sklearn.decomposition import PCA
-from sklearn.ensemble import RandomForestClassifier
 from tqdm import tqdm
 
 from .model import test_model_on_subset
@@ -18,9 +15,7 @@ from .model import test_model_on_subset
 
 def get_all_ranking_algorithms():
     return ('autogluon_sbe', 'autogluon_sfs',
-            'custom_sbe', 'custom_sfs',
-            'pca_sbe', 'pca_sfs',
-            'rf_sbe', 'rf_sfs')
+            'custom_sbe', 'custom_sfs')
 
 
 def get_ranking_algorithm(name):
@@ -33,7 +28,7 @@ def autogluon_sbe(
         time_limit=None, only_last=False, num_shuffle_sets=10, **_):
 
     if 'Label' not in X:
-        X['Label'] = y
+        X = X.assign(Label=y)       # a copy: the frame of the caller (shared by the threads of autogluon_sfs) is not modified
     scores = predictor.feature_importance(
         X, features=current_features[-1:] if only_last else current_features, model=model_name,
         time_limit=time_limit, include_confidence_band=True, num_shuffle_sets=num_shuffle_sets)
@@ -90,64 +85,5 @@ def custom_sfs(
                 functools.partial(test_model_on_subset, predictor, X, y, model),
                 [current_features + [f] for f in remaining])):
             scores[remaining[i]] = x[eval_metric] - baseline
-            pbar.update()
-    return scores
-
-
-def pca_sbe(X: pd.DataFrame, y: pd.Series, current_features: List[str], only_last=False, **_):
-    positions = [i for i, x in enumerate(X.columns.values) if x in current_features]
-
-    pca = PCA()
-    pca.fit(X, y)
-
-    out = np.array([pca.components_[i] * np.sqrt(pca.explained_variance_ratio_[i])
-                    for i in range(len(pca.explained_variance_ratio_))])
-
-    values = np.power(out, 2).sum(axis=1)
-
-    if only_last:
-        return {current_features[-1]: values[positions][-1]}
-    return {k: v for k, v in zip(values[positions], current_features)}
-
-
-def pca_sfs(
-        X: pd.DataFrame, y: pd.Series, current_features: List[str], cpus=None, **_):
-    remaining = [x for x in X.columns.values if x not in current_features]
-
-    scores = {}
-    with ThreadPool(processes=cpus) as pool, tqdm(total=len(remaining)) as pbar:
-        for x in pool.imap(
-                functools.partial(
-                    pca_sbe, X, y, only_last=True),
-                [current_features + [f] for f in remaining]):
-            scores.update(x)
-            pbar.update()
-    return scores
-
-
-def rf_sbe(
-        X: pd.DataFrame, y: pd.Series, current_features: List[str],
-        only_last=False, cpus=None, estimators=100, depth=7, features='sqrt', criterion='gini', **_):
-    positions = [i for i, x in enumerate(X.columns.values) if x in current_features]
-
-    rf = RandomForestClassifier(n_estimators=estimators, max_depth=depth,
-                                max_features=features, criterion=criterion, n_jobs=cpus)
-    rf.fit(X, y)
-
-    if only_last:
-        return {current_features[-1]: rf.feature_importances_[-1]}
-    return dict(zip(current_features, [rf.feature_importances_[i] for i in positions]))
-
-
-def rf_sfs(
-        X: pd.DataFrame, y: pd.Series, current_features: List[str],
-        cpus=None, **_):
-    remaining = [x for x in X.columns.values if x not in current_features]
-
-    scores = {}
-    with ThreadPool(processes=cpus) as pool, tqdm(total=len(remaining)) as pbar:
-        for x in pool.imap(functools.partial(rf_sbe, X, y, only_last=True),
-                           [current_features + [f] for f in remaining]):
-            scores.update(x)
             pbar.update()
     return scores

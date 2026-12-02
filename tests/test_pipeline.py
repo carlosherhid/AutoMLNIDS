@@ -1225,6 +1225,53 @@ class AnalysisSeedTests(unittest.TestCase):
         self.assertEqual((commands, code), ([], 2))
 
 
+class RankingTests(unittest.TestCase):
+    """utils/ranking.py: only the algorithms that rank correctly are offered, and the ranking puts the decisive feature first."""
+
+    @staticmethod
+    def frame():
+        rng = np.random.default_rng(0)
+        y = pd.Series(rng.integers(0, 2, 400))
+        return pd.DataFrame({'a': rng.random(400), 'b': rng.random(400), 'signal': y + 0.01 * rng.random(400), 'c': rng.random(400)}), y
+
+    def test_only_the_supported_algorithms_are_offered(self):
+        from utils import ranking
+        self.assertEqual(ranking.get_all_ranking_algorithms(), ('autogluon_sbe', 'autogluon_sfs', 'custom_sbe', 'custom_sfs'))
+        for name in ranking.get_all_ranking_algorithms():
+            self.assertTrue(callable(ranking.get_ranking_algorithm(name)))
+        for name in ('rf_sbe', 'rf_sfs', 'pca_sbe', 'pca_sfs'):
+            self.assertFalse(hasattr(ranking, name), name)
+
+    def test_the_decisive_feature_comes_first_in_both_directions(self):
+        from unittest import mock
+        from utils import ranking
+        X, y = self.frame()
+
+        def accuracy_of(predictor, frame, labels, model, subset=None):          # the model is only as good as 'signal' makes it
+            return {'accuracy': 0.99 if 'signal' in subset else 0.5 + 0.001 * len(subset)}
+
+        with mock.patch.object(ranking, 'test_model_on_subset', accuracy_of):
+            backward = ranking.custom_sbe(X, y, list(X.columns), cpus=1)       # drop one feature at a time
+            forward = ranking.custom_sfs(X, y, ['a'], cpus=1)                  # add one feature at a time
+        self.assertEqual(max(backward, key=backward.get), 'signal')
+        self.assertEqual(max(forward, key=forward.get), 'signal')
+
+    def test_the_autogluon_ranking_does_not_modify_the_frame_of_the_caller(self):
+        from utils import ranking
+        X, y = self.frame()
+        seen = {}
+
+        class Predictor:
+            def feature_importance(self, frame, features=None, **kwargs):
+                seen['columns'] = list(frame.columns)
+                return pd.DataFrame({'importance': [0.1] * len(features)}, index=features)
+
+        scores = ranking.autogluon_sbe(X, y, list(X.columns), predictor=Predictor())
+        self.assertIn('Label', seen['columns'])                                  # the predictor got the labels...
+        self.assertNotIn('Label', X.columns)                                     # ...and the caller's frame did not change
+        self.assertEqual(sorted(scores), sorted(X.columns))
+
+
 class HeaderLiteralsTests(unittest.TestCase):
     """The headers of the firmware hold every float32 weight exactly, as a valid C literal."""
 
