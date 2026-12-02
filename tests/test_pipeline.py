@@ -1225,6 +1225,63 @@ class AnalysisSeedTests(unittest.TestCase):
         self.assertEqual((commands, code), ([], 2))
 
 
+def load_device_bench(name):
+    """A script of device_bench/ imported by path (pyserial is replaced by an empty module when it is not installed: nothing here opens a port)."""
+    if 'serial' not in sys.modules:
+        try:
+            import serial  # noqa: F401
+        except ImportError:
+            sys.modules['serial'] = type(sys)('serial')
+    spec = importlib.util.spec_from_file_location(name, DEVICE / 'device_bench' / f'{name}.py')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class DeviceRunAnalysisTests(unittest.TestCase):
+    """analyze_device_run.py: the latency drift compares the first and the last tenth of the run, whatever its length."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.analysis = load_device_bench('analyze_device_run')
+
+    def test_the_last_block_is_a_tenth_of_the_run_and_not_the_remainder(self):
+        for rows in (1003, 166967, 1000, 25):
+            first, last, drift = self.analysis.latency_drift(np.full(rows, 7000.0))
+            self.assertEqual((first, last, drift), (7000.0, 7000.0, 0.0), rows)
+        series = np.full(1003, 7000.0)
+        series[-100:] = 8000.0                                      # a step in the last tenth (the last 100 of 1003 rows)
+        first, last, drift = self.analysis.latency_drift(series)
+        self.assertEqual((first, last), (7000.0, 8000.0))
+        self.assertAlmostEqual(drift, 100 * (8000 / 7000 - 1), places=9)
+        half = np.full(1003, 7000.0)
+        half[-50:] = 8000.0                                         # half of the last tenth: the old cut gave 3 rows (8000) and a drift of 14.3 %
+        self.assertAlmostEqual(self.analysis.latency_drift(half)[2], 100 * (7500 / 7000 - 1), places=9)
+        self.assertEqual(self.analysis.latency_drift(np.array([5.0, 7.0, 9.0]))[:2], (5.0, 9.0))    # fewer than ten rows: one block per row
+        self.assertEqual(self.analysis.latency_drift(np.array([4.0]))[2], 0.0)
+
+    def test_a_resumed_run_says_that_its_summary_covers_the_last_segment(self):
+        folder = tempfile.mkdtemp()
+        rng = np.random.default_rng(0)
+        pd.DataFrame({'idx': range(1003), 'pred': rng.integers(0, 2, 1003), 'true': rng.integers(0, 2, 1003),
+                      'latency_us': np.full(1003, 7000.0), 'rescale_us': np.full(1003, 5.0)}).to_csv(os.path.join(folder, 'run.csv'), index=False)
+        for resumed_from, expected in ((0, False), (500, True)):
+            with open(os.path.join(folder, 'run_summary.json'), 'w', encoding='utf-8') as handle:
+                json.dump({'rows_sent': 503, 'rows_answered': 503, 'errors': 0, 'wall_seconds': 100.0, 'resumed_from_row': resumed_from}, handle)
+            result = run([sys.executable, DEVICE / 'device_bench' / 'analyze_device_run.py', '--preds', os.path.join(folder, 'run.csv')])
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual('last segment only' in result.stdout, expected)
+            with open(os.path.join(folder, 'run_analysis.json'), encoding='utf-8') as handle:
+                analysis = json.load(handle)
+            self.assertEqual(analysis['latency_drift_pct'], 0.0)
+            self.assertEqual(analysis['resumed_from_row'], resumed_from)
+
+    def test_the_summary_of_a_resumed_evaluation_records_where_it_began(self):
+        summary = load_device_bench('run_device_eval').make_summary(10, 9, 1, 12.345, 921600, 'x.csv', 500)
+        self.assertEqual((summary['resumed_from_row'], summary['wall_seconds'], summary['rows_sent']), (500, 12.3, 10))
+        self.assertEqual(load_device_bench('run_device_eval').make_summary(1, 1, 0, 1.0, 9600, 'x.csv')['resumed_from_row'], 0)
+
+
 class DefinitionTests(unittest.TestCase):
     def test_experiment_numbers_round_trip(self):
         from utils.experiments import EXPERIMENTS, experiment_number, split_experiment_number

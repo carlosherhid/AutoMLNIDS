@@ -49,15 +49,24 @@ def read_until(ser, prefix, timeout_s):
     return None, other
 
 
+def make_summary(sent, answered, errors, wall, baud, input_csv, resumed_from_row=0):
+    """The summary of one execution of `eval`. After --resume it describes only the rows sent by that execution (`resumed_from_row` says where it
+    began, 0 for a run from the start); the output CSV holds every row."""
+    return {'rows_sent': sent, 'rows_answered': answered, 'errors': errors, 'wall_seconds': round(wall, 1), 'baud': baud,
+            'input_csv': str(input_csv), 'resumed_from_row': resumed_from_row}
+
+
 def run_eval(args):
     out = Path(args.output_csv)
     out.parent.mkdir(parents=True, exist_ok=True)
     start = args.start
     mode = 'w'
+    resumed_from = 0
     if args.resume and out.exists():
         with open(out, encoding='utf-8') as f:
             start = max(start, sum(1 for _ in f) - 1)
         mode = 'a'
+        resumed_from = start
         print(f'resuming at row {start}')
     stat_path = out.with_name(out.stem + '_stat.csv')
     ser = open_port(args.port, args.baud)
@@ -99,8 +108,7 @@ def run_eval(args):
                 print(f'{sent} rows sent | {answered} answered | {errors} errors | {el / 60:.1f} min | {sent / el:.1f} rows/s', flush=True)
     wall = time.time() - t_begin
     ser.close()
-    summary = {'rows_sent': sent, 'rows_answered': answered, 'errors': errors, 'wall_seconds': round(wall, 1), 'baud': args.baud,
-               'input_csv': str(args.input_csv)}
+    summary = make_summary(sent, answered, errors, wall, args.baud, args.input_csv, resumed_from)
     out.with_name(out.stem + '_summary.json').write_text(json.dumps(summary, indent=2), encoding='utf-8')
     print('done:', summary)
 

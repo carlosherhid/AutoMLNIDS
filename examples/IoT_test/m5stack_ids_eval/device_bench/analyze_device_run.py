@@ -14,6 +14,14 @@ import numpy as np
 import pandas as pd
 
 
+def latency_drift(latencies, parts=10):
+    """(mean latency of the first block, of the last block, change in percent) when the run is cut into `parts` consecutive blocks of (almost)
+    equal size: the sizes differ by at most one row, so the last block is never a handful of rows."""
+    blocks = np.array_split(np.asarray(latencies, dtype=float), min(parts, len(latencies)))
+    first, last = float(blocks[0].mean()), float(blocks[-1].mean())
+    return first, last, (last / first - 1) * 100
+
+
 def wilson(k, n, z=1.96):
     if n == 0:
         return (float('nan'), float('nan'))
@@ -59,17 +67,15 @@ def main():
         res['rescale_us_mean'] = float(answered['rescale_us'].mean())
         res['rescale_share_of_latency_pct'] = float(answered['rescale_us'].mean() / lat.mean() * 100)
 
-    block = max(len(answered) // 10, 1)
-    blocks = [answered['latency_us'].iloc[i:i + block] for i in range(0, len(answered), block)]
-    res['latency_mean_first_tenth_us'] = float(blocks[0].mean())
-    res['latency_mean_last_tenth_us'] = float(blocks[-1].mean())
-    res['latency_drift_pct'] = float((blocks[-1].mean() / blocks[0].mean() - 1) * 100)
+    first, last, drift = latency_drift(answered['latency_us'])
+    res['latency_mean_first_tenth_us'], res['latency_mean_last_tenth_us'], res['latency_drift_pct'] = first, last, drift
 
     summ = Path(args.preds).with_name(Path(args.preds).stem + '_summary.json')
     if summ.exists():
         s = json.loads(summ.read_text(encoding='utf-8'))
         res['wall_seconds'] = s['wall_seconds']
         res['end_to_end_throughput_per_s'] = s['rows_answered'] / s['wall_seconds']
+        res['resumed_from_row'] = s.get('resumed_from_row', 0)      # after --resume the summary describes only the last execution
 
     if args.ref:
         ref = pd.read_csv(args.ref)
@@ -88,7 +94,8 @@ def main():
           f"max {L['max']:.0f} | CV {L['cv_pct']:.2f}%")
     print(f"compute throughput {res['compute_throughput_per_s']:.1f} samples/s", end='')
     if 'end_to_end_throughput_per_s' in res:
-        print(f" | end-to-end (with serial) {res['end_to_end_throughput_per_s']:.1f} samples/s over {res['wall_seconds'] / 60:.1f} min", end='')
+        segment = f" (last segment only: the run was resumed at row {res['resumed_from_row']})" if res['resumed_from_row'] else ''
+        print(f" | end-to-end (with serial) {res['end_to_end_throughput_per_s']:.1f} samples/s over {res['wall_seconds'] / 60:.1f} min{segment}", end='')
     print()
     print(f"stability: mean latency first tenth {res['latency_mean_first_tenth_us']:.0f} us, last tenth {res['latency_mean_last_tenth_us']:.0f} us "
           f"({res['latency_drift_pct']:+.2f}%)")
