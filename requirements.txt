@@ -1,6 +1,7 @@
 # Software stack of the experiments of the paper: Python 3.11, AutoGluon 1.6.2, PyTorch 2.4.1, scikit-learn 1.4.2.
 # Direct dependencies are pinned to the versions of the cluster environment that produced the results (taken from its
-# `pip freeze`, Linux x86_64 with CUDA 12 PyTorch wheels); transitive dependencies are left to pip.
+# `pip freeze`, Linux x86_64 with CUDA 12 PyTorch wheels); constraints.txt holds that whole freeze, transitive dependencies
+# included: `pip install -r requirements.txt -c constraints.txt`.
 # The AutoGluon search of every dataset was run with this same stack on the cluster. The scripts read undocumented
 # AutoGluon internals (predictor._trainer...), so keep AutoGluon on this version and, after changing it, run the smoke
 # test of cluster/README.md.
@@ -22,6 +23,7 @@ numpy==1.26.4       # scikit-learn 1.4 and ray 2.6 predate numpy 2
 scikit-learn==1.4.2
 xgboost==3.2.0      # classical ML baseline, scripts/baselines_classical_ml.py
 joblib==1.6.0       # saving classical ML baselines
+scipy==1.17.1       # statistical tests of the analyses (analyze_collapse_pairs.py, build_preprocessing_table.py)
 
 # CLI / progress / parallel utils
 click==8.5.0
@@ -31,8 +33,6 @@ psutil==5.9.8       # run_stage.py: CPU and memory sampling
 
 # Plotting
 matplotlib==3.11.2
-seaborn==0.13.2
-torchviz==0.0.3
 
 # On-device evaluation (serial port of the M5Stack): run_serial_eval.py, device_bench/run_device_eval.py
-pyserial
+pyserial==3.5

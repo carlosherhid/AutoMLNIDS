@@ -1272,6 +1272,62 @@ class RankingTests(unittest.TestCase):
         self.assertEqual(sorted(scores), sorted(X.columns))
 
 
+class DependenciesTests(unittest.TestCase):
+    """requirements.txt declares what the code imports (and nothing it does not use), and constraints.txt agrees with it."""
+
+    DISTRIBUTION = {'sklearn': 'scikit-learn', 'serial': 'pyserial', 'autogluon': 'autogluon.tabular'}      # import name -> distribution
+    NOT_IMPORTED = {'ray', 'hyperopt', 'pyarrow', 'setuptools'}      # needed at run time by AutoGluon's hyperparameter search, not imported by this code
+
+    @staticmethod
+    def pins(path):
+        lines = [line.split('#')[0].strip() for line in (ROOT / path).read_text(encoding='utf-8').splitlines()]
+        return [line for line in lines if line]
+
+    @staticmethod
+    def name(requirement):
+        import re
+        return re.split(r'[\[=<>]', requirement)[0].lower().replace('_', '-')
+
+    def imported_distributions(self):
+        local, sources = set(), []
+        for folder, directories, files in os.walk(ROOT):
+            directories[:] = [name for name in directories if name not in ('.git', '__pycache__')]
+            local.update(directories)
+            for name in files:
+                if name.endswith('.py'):
+                    local.add(name[:-3])
+                    sources.append(pathlib.Path(folder) / name)
+        found = set()
+        for path in sources:
+            for node in ast.walk(ast.parse(path.read_text(encoding='utf-8'))):
+                modules = [alias.name for alias in node.names] if isinstance(node, ast.Import) else (
+                    [node.module] if isinstance(node, ast.ImportFrom) and node.level == 0 and node.module else [])
+                for module in modules:
+                    top = module.split('.')[0]
+                    if top not in sys.stdlib_module_names and top not in local:
+                        found.add(self.DISTRIBUTION.get(top, top))
+        return found
+
+    @unittest.skipUnless(hasattr(sys, 'stdlib_module_names'), 'needs Python 3.10 or later')
+    def test_requirements_declare_what_the_code_imports_and_nothing_else(self):
+        declared = {self.name(line) for line in self.pins('requirements.txt')}
+        imported = {name.lower().replace('_', '-') for name in self.imported_distributions()}
+        self.assertEqual(imported - declared, set(), 'imported but not declared')
+        self.assertEqual(declared - imported - self.NOT_IMPORTED, set(), 'declared but never imported')
+
+    def test_constraints_are_the_complete_pins_and_agree_with_requirements(self):
+        import re
+        constraints = self.pins('constraints.txt')
+        self.assertTrue(all(re.fullmatch(r'[A-Za-z0-9_.\-]+==[A-Za-z0-9_.!+\-]+', line) for line in constraints), constraints)
+        versions = {self.name(line): line.split('==')[1] for line in constraints}
+        self.assertEqual(len(versions), len(constraints), 'a package is constrained twice')
+        pinned = [line for line in self.pins('requirements.txt') if '==' in line]
+        self.assertGreater(len(pinned), 10)
+        for line in pinned:
+            with self.subTest(line):
+                self.assertEqual(versions.get(self.name(line)), line.split('==')[1])
+
+
 class DeviceInputTests(unittest.TestCase):
     """prepare_test_for_device.py writes the CSV the board scripts read; with --rescale it applies Equation 2 as the firmware and the reference do."""
 

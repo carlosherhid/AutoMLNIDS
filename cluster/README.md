@@ -50,7 +50,8 @@ rsync -a <raw CSVs of one dataset>/ <user>@<cluster-host>:~/automl_nids/data/<DA
 ```
 
 `requirements.txt` pins the software stack of the paper (Python 3.11, AutoGluon 1.6.2, PyTorch 2.4.1, scikit-learn 1.4.2)
-to the versions of the cluster environment that produced the results.
+to the versions of the cluster environment that produced the results; `constraints.txt` holds that environment's complete `pip freeze`.
+`setup_env.sbatch` installs `requirements.txt` only: to rebuild exactly the same transitive versions, install with `pip install -r requirements.txt -c constraints.txt`.
 
 ## 2. Build the environment (once)
 

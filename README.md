@@ -50,8 +50,11 @@ The pinned software stack is that of the paper (Python 3.11).
 ```bash
 python -m venv .venv
 source .venv/bin/activate        # .venv\Scripts\activate on Windows
-pip install -r requirements.txt
+pip install -r requirements.txt -c constraints.txt
 ```
+
+`requirements.txt` pins the direct dependencies; `constraints.txt` is the complete `pip freeze` of the environment that produced the results (transitive
+dependencies included), so that `-c constraints.txt` installs the same versions. Without it pip chooses newer transitive versions.
 
 AutoGluon needs a small patch to run the hyperparameter search, see
 [`examples/CICIDS2017/scripts/patches/README.md`](examples/CICIDS2017/scripts/patches/README.md). To run on a SLURM GPU
