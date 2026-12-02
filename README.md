@@ -63,10 +63,10 @@ cluster, see [`cluster/README.md`](cluster/README.md).
 python -m unittest discover -s tests -v
 ```
 
-About 30 seconds on a CPU, with small synthetic data: nothing is trained and no GPU, predictor or real dataset is needed (the packages of
+About a minute on a CPU, with small synthetic data: nothing is trained and no GPU, predictor or real dataset is needed (the packages of
 `requirements.txt` are). They check that the data splits share no rows, that the Min-Max scaling is fitted on the training part and that the same files
 and seed give the same splits, the result tables (paired tests, false-positive rate of the baselines), the INT8 exporter and its guard against
-networks the firmware cannot run, and the definitions of the experiments.
+networks the firmware cannot run, the options that change how the input is quantized, and the definitions of the experiments.
 
 ## Experiments of the paper
 
@@ -81,6 +81,9 @@ definitions are in `examples/CICIDS2017/scripts/utils/experiments.py`):
 | 4 | near-zero feature scaling (x1e6) |
 | 5 | Exp. 4 + feature selection. Retired from the study by the authors' decision on 2026-11-16, not prompted by any finding; it was run on the three datasets and is not reported |
 | 6, 7, 8 | Exp. 3 with standardization, logarithmic Min-Max or a quantile transform of the input instead of the near-zero rescaling (input-representation comparison) |
+| 13 | Exp. 3 with every feature divided by its 99th percentile in the training split and clipped to 1 (`--preprocess pclip99`) |
+| 14 | Exp. 3 with the first layer kept in float32, so that the input is not quantized (`--float_first_layer`). The INT8 exporters of the firmware do not accept these models |
+| 15 | Exp. 3 with histogram observers for the input and the activations (`--activation_observer histogram`); training is several times slower |
 
 Each experiment is repeated over 5 seeds, seed *i* on its own data split `split_<i>`. A run of experiment *N* with
 seed *S* is stored as `*_exp<100000 + N*100 + S>.pth` / `execution_log_exp<...>.txt` next to the checkpoints.
@@ -98,7 +101,7 @@ The commands are in `examples/CICIDS2017/docs/EXPERIMENTS_LOG.md` and `cluster/R
 ## License
 
 The code, documentation and firmware sources are released under the [MIT License](LICENSE). The datasets are not part of this repository and keep the terms of their
-sources, which [`DATASETS.md`](DATASETS.md) summarizes (UNSW-NB15 and TON_IoT: free for academic research, commercial use to be agreed with the authors). The model
+sources, which [`DATASETS.md`](DATASETS.md) summarizes (UNSW-NB15 and TON_IoT: free for academic research, commercial use to be agreed with the authors).
 No trained model weights are distributed: the firmware headers that hold them are generated from a checkpoint (see `INT8_DEPLOYMENT.md`). If you use the code, see [`CITATION.cff`](CITATION.cff); the datasets have their own citations.
 
 ## On-device evaluation

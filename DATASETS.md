@@ -42,6 +42,10 @@ training part has 37,814 or 37,815 attack rows depending on the seed).
 * **Terms:** the original page says that the labelled flows and the CSV files "are publicly available for researchers" and asks for the citation above. The CNS 2022 pages state no licence *(not on the page)*.
 * **Label handling:** the corrected release labels some flows `<attack> - Attempted`. The pipeline treats them as benign, as the release's authors recommend (they warn against using them as a separate class). The label column is `Label`; the benign value is `BENIGN`.
 * **Excluded columns:** `id`, `Flow ID`, `Src IP`, `Dst IP`, `Src Port`, `Dst Port`, `Timestamp`, `Attempted Category`.
+* **Known issue, not corrected:** `Fwd Header Length` and `Bwd Header Length` hold 309 and 472 negative values out of about 2.1 million flows (down to -32,764, consistent with a
+  16-bit overflow of the feature extractor; 304 of 309 and 465 of 472 are benign flows). They set the minimum of the Min-Max scaling of those two columns, so the central 98 %
+  of the training rows of split 0 fall in 7 and 8 of the 255 input codes of an 8-bit input. The logarithmic Min-Max, which is applied to the Min-Max-scaled values, leaves them in 2
+  codes; the quantile transform, which only uses the order of the values, is not affected. The effect on the accuracy has not been measured.
 * **Files (SHA-256):**
 
 ```

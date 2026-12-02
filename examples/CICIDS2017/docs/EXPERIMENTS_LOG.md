@@ -156,6 +156,19 @@ checkpoints of the same run.
 * Linear and activation layers are not fused: each linear output is quantized before the activation.
 * The observers stay enabled during the whole quantization-aware training; they are frozen only while validating, testing and converting.
 
+**Input-quantization variants (Experiments 13-15).** They use the settings of Experiment 3 and the main protocol, so the same command and the same kind of folder (its name
+must contain `consistent`) apply:
+
+```bash
+bash code/cluster/submit_experiments.sh <DATASET> --keep-batchnorm --consistent-weight-quantizer --diagnose-conversion --run-name consistent_variants --experiments "13 14 15"
+```
+
+Experiment 13 changes the input (`--preprocess pclip99`: the 99th percentile of each feature is taken from the training split only; a feature whose percentile is 0 is left as it
+is). Experiments 14 and 15 change only how the network is quantized, so their FP32 network is that of Experiment 3 of the same seed and the two logs must agree on it.
+`--float_first_layer` keeps the first `Linear`, and the layers up to the next one, in float32: the input is not quantized, `--diagnose_conversion` is skipped, and the INT8
+exporters of the firmware refuse the checkpoint. `--activation_observer histogram` replaces the moving-average min/max observers of the activations, the input included, by a
+`HistogramObserver`; it is five to six times slower per training step on a CPU (qnnpack configuration only).
+
 A single run (one seed, one split) is `scripts/autogluon_to_pytorch_qat.py` with the flags of the table, `--data_dir
 <data>/balanced_binary/split_<S>`, `--seed <S>` and `--experiment_number <run>`.
 
@@ -176,11 +189,13 @@ python scripts/run_analyses.py --data_root <data>/balanced_binary --stages sweep
 |---|---|---|
 | `ptq` | static post-training quantization of the FP32 model of each seed, for the experiments of `--ptq_experiments` (default Experiment 1; `--ptq_experiments 3 4 6 7 8` quantizes each one with the input transformation it was trained with) | `post_training_quantization.py` |
 | `equivalence` | prediction agreement between the AutoGluon model and the FP32 replica of Experiment 3 (the replica receives the Min-Max data; AutoGluon's network applies its own preprocessing on top of it, see Section 2), seed 0 | `verify_functional_equivalence.py` |
-| `noise` | Experiment 4, seed 0, under Gaussian input noise | `robustness_noise_eval.py` |
+| `noise` | Experiment 4, seed 0, under Gaussian input noise; `--noise_seeds 0 1 2 3 4` runs it for each seed on its own split, in `noise/seed_<s>/` | `robustness_noise_eval.py` |
 | `resolution` | resolution that survives 8-bit input quantization, per input representation | `input_resolution_diagnostic.py` |
 | `tradeoff` | size and single-thread latency of the seed-0 model of Experiments 1-5 | `build_tradeoff_table.py` |
 | `engines` | the checkpoints of Experiments 1-5 re-evaluated with the `x86`, `onednn` and `qnnpack` engines | `evaluate_checkpoint_metrics.py` |
-| `sweep` | Experiment 4 for rescaling factors from 1e2 to 1e8 (seed 0, `split_0`) | `scale_factor_sweep.py` |
+| `sweep` | Experiment 4 for rescaling factors from 1e2 to 1e8 (seed 0, `split_0`); `--sweep_seeds 0 1 2 3 4` runs it for each seed on its own split, in `scale_sweep/seed_<s>/`, and `--keep_batchnorm --consistent_weight_quantizer` give it the main protocol | `scale_factor_sweep.py` |
+
+A stage whose log already exists is not run again (nothing is overwritten); use another `--out_dir` or move the log away. `post_training_quantization.py` prints precision, recall, FPR and F1 of the FP32 and of the quantized model next to the accuracy.
 
 ## 6. Tables
 
