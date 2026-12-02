@@ -20,7 +20,9 @@ network is: `--architecture_json <automl_model_summary.json>` (written by `descr
 firmware lacks (the AutoML search can choose Tanh) and that its Linear layers are those of the checkpoint (the width of the first layer's input is
 not compared: the AutoGluon network can take more inputs than the data has columns); `--assume_relu` skips the check for a network known to use ReLU
 (the checkpoint of the measurements below is one; it is not distributed). `export_mlp_to_header.py`, for the FP32 firmware, takes the same two options. The firmware also
-limits the network to 64 inputs and 128 neurons per layer (`MAX_INPUTS`, `MAX_NEURONS`); the exporters do not check it.
+limits the network to 64 inputs and 128 neurons per layer (`MAX_INPUTS`, `MAX_NEURONS`), and the exporters stop when it is exceeded, with or without `--assume_relu`.
+`export_mlp_to_header.py` also stops above 12 Linear layers (the FP32 sketch selects the arrays of each layer with a `switch` of 12 cases); the INT8 sketch reads them
+from a table and has no limit on the number of layers.
 
 Before flashing, the script checks that the exact integer arithmetic of the firmware reproduces PyTorch's
 quantized model (engine `onednn`, which does not saturate), and that the header, parsed back, is the same

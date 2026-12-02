@@ -1225,6 +1225,50 @@ class AnalysisSeedTests(unittest.TestCase):
         self.assertEqual((commands, code), ([], 2))
 
 
+class FirmwareLimitsTests(unittest.TestCase):
+    """The exporters stop when the network does not fit in the firmware, even for a network that is assumed to be ReLU-only."""
+
+    @staticmethod
+    def shapes(inputs, widths):
+        sizes = [inputs] + list(widths)
+        return [(sizes[i + 1], sizes[i]) for i in range(len(widths))]
+
+    def verify(self, shapes, **kwargs):
+        import types
+        import architecture_check as check
+        return check.verify(types.SimpleNamespace(architecture_json=None, assume_relu=True), shapes, **kwargs)
+
+    def test_the_limits_of_the_buffers(self):
+        self.verify(self.shapes(64, [128, 128, 2]))                                    # exactly at the limits
+        for inputs, widths, what in ((65, [8, 2], '65 inputs'), (8, [129, 2], '129 outputs'), (8, [8, 130], '130 outputs')):
+            with self.subTest(what), self.assertRaises(SystemExit) as stopped:
+                self.verify(self.shapes(inputs, widths))
+            self.assertIn(what, str(stopped.exception))
+
+    def test_the_number_of_layers_limits_only_the_fp32_firmware(self):
+        self.verify(self.shapes(14, [98] * 11 + [2]), max_layers=12)                  # TON_IoT: 12 Linear layers fit
+        self.verify(self.shapes(39, [84] * 21 + [2]))                                  # UNSW-NB15 in INT8: 22 layers, no limit
+        with self.assertRaises(SystemExit) as stopped:
+            self.verify(self.shapes(39, [84] * 21 + [2]), max_layers=12)               # the same network in FP32
+        self.assertIn('22 Linear layers', str(stopped.exception))
+
+    def test_the_fp32_exporter_stops_before_writing_a_header_for_a_network_that_does_not_fit(self):
+        import torch
+        folder = tempfile.mkdtemp()
+        for layers, fits in ((12, True), (13, False)):
+            state = {}
+            sizes = [6] + [8] * (layers - 1) + [2]
+            for n in range(layers):
+                state[f'main_block.{2 * n}.weight'] = torch.zeros(sizes[n + 1], sizes[n])
+                state[f'main_block.{2 * n}.bias'] = torch.zeros(sizes[n + 1])
+            model, header = os.path.join(folder, f'm{layers}.pth'), os.path.join(folder, f'm{layers}.h')
+            torch.save(state, model)
+            result = run([sys.executable, DEVICE / 'export_mlp_to_header.py', '--model_path', model, '--output_header', header,
+                          '--model_name', 'net', '--assume_relu'])
+            self.assertEqual(result.returncode == 0, fits, result.stderr[-400:])
+            self.assertEqual(os.path.exists(header), fits)
+
+
 def load_device_bench(name):
     """A script of device_bench/ imported by path (pyserial is replaced by an empty module when it is not installed: nothing here opens a port)."""
     if 'serial' not in sys.modules:

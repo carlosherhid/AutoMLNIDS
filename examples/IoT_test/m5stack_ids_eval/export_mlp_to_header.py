@@ -3,7 +3,7 @@ import re
 from pathlib import Path
 import torch
 
-from architecture_check import add_arguments, verify
+from architecture_check import FP32_MAX_LAYERS, add_arguments, verify
 
 
 def extract_layer_index(key: str):
@@ -51,7 +51,7 @@ def main():
         raise ValueError("No exportable linear layers found.")
 
     # the FP32 firmware also applies a ReLU after every hidden layer: stop if the network is not known to be ReLU-only
-    verify(args, [tuple(w.shape) for _, _, w in layer_entries])
+    verify(args, [tuple(w.shape) for _, _, w in layer_entries], max_layers=FP32_MAX_LAYERS)
 
     # Infer layer sizes
     layer_sizes = []
